@@ -1,5 +1,5 @@
 # Reconciliation and open decisions
-This package consolidates discussion into implementation-ready planning documents, not a lecturer-issued specification. Phases 01–04 approved by user, latest Purple palette and subsequent continuation approved; Phase 05/assessment changes are working proposals for initialization. No application implementation is approved beyond WP-00 by the included prompt.
+This package consolidates discussion into implementation-ready planning documents, not a lecturer-issued specification. Phases 01–04 approved by user, latest Purple palette and subsequent continuation approved; Phase 05/assessment changes are working proposals for initialization. WP-00 passed G0. WP-01–03/M1 are now authorized. Later packages remain outside the current scope.
 
 | Area | Resolution / disclosure |
 |---|---|

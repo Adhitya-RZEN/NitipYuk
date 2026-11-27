@@ -1,12 +1,12 @@
 # Canonical development tasklist
-All tasks TODO at package creation. Each entry requires evidence of acceptance, not mere file existence. Main agent updates status and evidence during authorized work, reopens regression, records BLOCKED with cause and next step. Phases M0–M3 core; M4 academic enhancements; M5 release verification; M6 delivery. No deadline known. First authorization WP-00 only. Following package scope to be given separately.
+All tasks TODO at package creation. Each entry requires evidence of acceptance, not mere file existence. Main agent updates status and evidence during authorized work, reopens regression, records BLOCKED with cause and next step. Phases M0–M3 core; M4 academic enhancements; M5 release verification; M6 delivery. No deadline known. WP-00 passed G0; WP-01–03/M1 are authorized for this session. Later package scope remains separate.
 
 | WP | Milestone | Priority | Scope / acceptance | Dependencies | Status / evidence |
 |---|---|---|---|---|---|
 | WP-00 | M0 | P0 | Audit workspace/previous assignment if available; review canonical docs; pin dependencies with verified compatibility/license/security; local Git/Maven wrapper, 3 modules, minimal compile/tests, JavaFX actual smoke; safe ignores and build/run guide | none | **PASS (G0)** / 27 November 2026. Five tests passed, module boundaries verified, live JavaFX captured and closed on Windows. See below. |
-| WP-01 | M1 | P0 | TCP listener/client, versioned protocol schemas, framing, bounded sessions/readers/writers, deadlines, correlation; actual multi-client exchange and invalid frames tested | 00 | TODO / none |
-| WP-02 | M1 | P0 | SQLite migrations, constraints, write coordinator, atomic transaction/history/idempotency infrastructure, auth hash/session support; rollback and persistence tests | 00; coordinate contracts with 01 | TODO / none |
-| WP-03 | M1 | P0 | Design v0.3, local licensed fonts/icons, original brand assets, CSS, reusable components, shell; real screenshots/resize and visual review | 00 | TODO / none |
+| WP-01 | M1 | P0 | TCP listener/client, versioned protocol schemas, framing, bounded sessions/readers/writers, deadlines, correlation; actual multi-client exchange and invalid frames tested | 00 | IN PROGRESS / V1 shared framing and message contracts PASS; socket lane underway |
+| WP-02 | M1 | P0 | SQLite migrations, constraints, write coordinator, atomic transaction/history/idempotency infrastructure, auth hash/session support; rollback and persistence tests | 00; coordinate contracts with 01 | IN PROGRESS / data and authentication contract underway |
+| WP-03 | M1 | P0 | Design v0.4 N-Bag assets, local licensed fonts, Purple tokens, FXML/CSS, reusable components and shell; actual JavaFX screenshots/resizing and visual review | 00 | IN PROGRESS / approved SVG assets present; inspected Brio, LONOS and palette sources |
 | WP-04 | M2 | P0 | register/login/logout/profile through UI→TCP→DB; valid/invalid auth, ownership and no UI freeze | 01–03 | TODO / none |
 | WP-05 | M3 | P0 | create/edit/browse/detail/claim/cancel/history, expiry and private DTO; actual concurrency, atomicity and idempotency tests | 04 | TODO / none |
 | WP-06 | M3 | P0 | fulfillment, actual price, confirm; complete state machine and all unauthorized/invalid transitions tested | 05 | TODO / none |
@@ -26,6 +26,15 @@ P2/P3 not authorized. P1 academic target does not supersede P0 stability. Gate G
 - [x] **PASS** — Verified the existing Git ignore rules on restricted inputs, data, output and evidence. `actionlint` 1.7.12 returned 0 on the Windows workflow at the Git root. Hosted CI is **NOT RUN**. No Git index, commit or remote changes were made.
 - [x] **PASS** — Resolved dependency trees confirm `client → shared` and `server → shared`, with JavaFX only on the client, SQLite JDBC only on the server, and JUnit in test scope. The JavaFX client launched on Temurin 21.0.13.1+2, displayed the expected FXML and Purple v0.3 CSS, and closed normally. The cropped live capture is 568 × 272.
 - [x] **PASS** — Independent configuration and source reviews found no required changes. Exercised the README build, install, client and console commands. Verified the packaged client class, FXML and CSS, console class and all three Surefire reports. Session health **HEALTHY**. Work stopped at WP-00.
+
+## Active task: WP-01–03 detailed checklist
+- [x] **PASS** — Created the requested local WP-00 checkpoint commit `2271a138fb3af732b3c4ed45ff4d8a2de02758af` with 34 files. Restricted lecturer/design inputs, generated evidence and runtime data were excluded. The three newly supplied Brand v0.4 SVG assets are preserved as untracked user files.
+- [x] **PASS** — Re-read applicable instructions and M1 requirements and directly inspected the original Brio, LONOS and Purple palette images.
+- [x] **PASS** — Defined and implemented the shared V1 frame and JSON message contract before delegation. `mvnw.cmd -o -B -ntp -Dmaven.repo.local=<workspace-cache> -pl shared clean test` passed 13 tests (0 failures/errors/skips), including byte-fragmented and coalesced streams, truncation/length/type/metadata errors, strict envelope validation, and payload immutability. Full log: `evidence/wp-01/contract-green.log`.
+- [ ] **IN PROGRESS** — Implement bounded actual TCP client/server communication, request correlation, session cleanup and adversarial stream/concurrency tests (WP-01).
+- [ ] **IN PROGRESS** — Implement SQLite migrations, schema constraints, transactional coordinator, rollback and restart tests, password hashing and session/idempotency foundations (WP-02).
+- [ ] **IN PROGRESS** — Preserve Brand Identity v0.4 SVGs, update the design specification, package Plus Jakarta Sans with its license, implement the JavaFX shell/design-preview lane and visually review actual runtime at available screen sizes (WP-03).
+- [ ] **TODO** — Integrate, run complete Maven regression, review concurrency/security/module isolation, repair issues, and record G1 readiness and precise remaining limitations. Stop before WP-04.
 
 ### WP-00 verification evidence
 
