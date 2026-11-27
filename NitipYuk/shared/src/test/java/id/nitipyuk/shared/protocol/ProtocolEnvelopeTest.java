@@ -64,4 +64,21 @@ class ProtocolEnvelopeTest {
         assertThrows(java.io.IOException.class, () -> ProtocolEnvelope.fromJsonBytes(
                 successWithoutPayload.getBytes(StandardCharsets.UTF_8)));
     }
+
+    @Test
+    void rejectsMalformedOperationIdsUnexpectedResponseIdsAndLongEventNames() {
+        assertThrows(IllegalArgumentException.class, () -> ProtocolEnvelope.request(
+                "00000000-0000-0000-0000-000000000001", "not-a-uuid", "PING", new JsonObject()));
+        assertThrows(IllegalArgumentException.class, () -> new ProtocolEnvelope(
+                1, MessageType.RESPONSE, "00000000-0000-0000-0000-000000000001",
+                "00000000-0000-0000-0000-000000000002", "PING", null,
+                new JsonObject(), true, null));
+        assertThrows(IllegalArgumentException.class, () -> ProtocolEnvelope.event("E".repeat(65), new JsonObject()));
+    }
+
+    @Test
+    void rejectsBlankProtocolErrorMessages() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ProtocolError(ProtocolErrorCode.INVALID_REQUEST, "  "));
+    }
 }

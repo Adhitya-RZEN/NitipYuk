@@ -39,6 +39,7 @@ public record ProtocolEnvelope(
         switch (type) {
             case REQUEST -> {
                 requireUuid(requestId, "requestId");
+                requireOptionalUuid(operationId, "operationId");
                 requireText(action, "action");
                 Objects.requireNonNull(payload, "payload");
                 if (event != null || success != null || error != null) {
@@ -48,7 +49,7 @@ public record ProtocolEnvelope(
             case RESPONSE -> {
                 requireUuid(requestId, "requestId");
                 requireText(action, "action");
-                if (event != null || success == null) {
+                if (event != null || operationId != null || success == null) {
                     throw new IllegalArgumentException("Invalid response envelope fields");
                 }
                 if (success && (error != null || payload == null)
@@ -61,6 +62,9 @@ public record ProtocolEnvelope(
                     throw new IllegalArgumentException("Invalid event envelope fields");
                 }
                 requireText(event, "event");
+                if (event.length() > 64) {
+                    throw new IllegalArgumentException("Event exceeds the supported length");
+                }
                 Objects.requireNonNull(payload, "payload");
             }
         }
@@ -146,6 +150,12 @@ public record ProtocolEnvelope(
             }
         } catch (IllegalArgumentException exception) {
             throw new IllegalArgumentException(field + " must be a canonical UUID", exception);
+        }
+    }
+
+    private static void requireOptionalUuid(String value, String field) {
+        if (value != null) {
+            requireUuid(value, field);
         }
     }
 
