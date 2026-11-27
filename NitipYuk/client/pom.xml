@@ -10,6 +10,10 @@
     </parent>
     <artifactId>client</artifactId>
 
+    <properties>
+        <javafx.mainClass>id.nitipyuk.client.SmokeApplication</javafx.mainClass>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>id.nitipyuk</groupId>
@@ -31,7 +35,7 @@
                 <groupId>org.openjfx</groupId>
                 <artifactId>javafx-maven-plugin</artifactId>
                 <configuration>
-                    <mainClass>id.nitipyuk.client.SmokeApplication</mainClass>
+                    <mainClass>${javafx.mainClass}</mainClass>
                 </configuration>
             </plugin>
         </plugins>
