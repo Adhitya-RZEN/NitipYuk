@@ -1,0 +1,15 @@
+.smoke {
+    -fx-background-color: #EFEFFF;
+    -fx-padding: 24px;
+}
+
+.smoke-title {
+    -fx-text-fill: #172036;
+    -fx-font-size: 28px;
+    -fx-font-weight: bold;
+}
+
+.smoke-status {
+    -fx-text-fill: #4D46D4;
+    -fx-font-size: 14px;
+}

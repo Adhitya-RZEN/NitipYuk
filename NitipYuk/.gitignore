@@ -1,0 +1,27 @@
+# Local-only source/reference assets (redistribution not authorized)
+/docs/academic/assignment/
+/docs/academic/materials/
+/docs/design/references/
+# Build and IDE
+**/target/
+.idea/
+*.iml
+.vscode/
+# Runtime data and local evidence
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+/data/
+/logs/
+/evidence/
+/dist/
+.env
+.env.*
+!.env.example
+*.jks
+*.p12
+*.key

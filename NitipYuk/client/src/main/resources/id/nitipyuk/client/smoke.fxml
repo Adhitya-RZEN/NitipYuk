@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox xmlns="http://javafx.com/javafx/21"
+      alignment="CENTER" spacing="8" styleClass="smoke" stylesheets="@smoke.css">
+    <Label text="NitipYuk" styleClass="smoke-title"/>
+    <Label text="Uji fondasi JavaFX" styleClass="smoke-status"/>
+</VBox>
