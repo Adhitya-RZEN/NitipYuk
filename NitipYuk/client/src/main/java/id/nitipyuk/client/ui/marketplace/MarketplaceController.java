@@ -944,7 +944,7 @@ public final class MarketplaceController implements AutoCloseable {
         styleDialog(confirm);
         confirm.setTitle("Konfirmasi penerimaan");
         confirm.setHeaderText("Apakah titipan sudah kamu terima?");
-        confirm.setContentText("Konfirmasi ini menandai titipan selesai. Tidak ada pembayaran yang dilakukan di aplikasi.");
+        confirm.setContentText("Pembayaran tidak diproses di aplikasi.");
         confirm.getButtonTypes().setAll(javafx.scene.control.ButtonType.CANCEL,
                 new javafx.scene.control.ButtonType("Ya, sudah diterima", javafx.scene.control.ButtonBar.ButtonData.OK_DONE));
         if (confirm.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL).getButtonData()

@@ -270,6 +270,9 @@ class ProductionStageLifecycleFxTest {
 
     private static void runDialogAction(Stage owner, String actionText, String confirmText, String fieldValue,
             Path screenshot) throws Exception {
+        CountDownLatch dialogPrepared = new CountDownLatch(1);
+        AtomicBoolean dialogTextWraps = new AtomicBoolean();
+        AtomicBoolean actionLabelFits = new AtomicBoolean();
         fx(() -> {
             PauseTransition ready = new PauseTransition(javafx.util.Duration.millis(300));
             ready.setOnFinished(event -> {
@@ -278,15 +281,23 @@ class ProductionStageLifecycleFxTest {
                         .filter(window -> window != owner && window.isShowing() && window.getOwner() == owner)
                         .findFirst().orElseThrow();
                 DialogPane pane = (DialogPane) dialog.getScene().getRoot();
+                pane.applyCss();
+                pane.layout();
                 if (fieldValue != null) {
                     TextField input = lookupAll(pane, ".text-field").stream().filter(TextField.class::isInstance)
                             .map(TextField.class::cast).findFirst().orElseThrow();
                     input.setText(fieldValue);
                 }
-                saveStage(dialog, screenshot);
+                Labeled content = lookupAll(pane, ".content.label").stream()
+                        .filter(Labeled.class::isInstance).map(Labeled.class::cast).findFirst().orElse(null);
                 Button confirm = lookupAll(pane, ".button").stream().filter(Button.class::isInstance)
                         .map(Button.class::cast).filter(button -> confirmText.equals(button.getText()))
                         .findFirst().orElseThrow();
+                dialogTextWraps.set(content != null && content.isWrapText()
+                        && content.getMaxWidth() <= 480.0);
+                actionLabelFits.set(confirm.getMinWidth() >= 160.0);
+                saveStage(dialog, screenshot);
+                dialogPrepared.countDown();
                 confirm.fire();
             });
             ready.play();
@@ -297,6 +308,9 @@ class ProductionStageLifecycleFxTest {
             action.fire();
             return null;
         });
+        assertTrue(dialogPrepared.await(3, TimeUnit.SECONDS), "the production dialog should be prepared for capture");
+        assertTrue(dialogTextWraps.get(), "dialog explanatory text should wrap within its readable width");
+        assertTrue(actionLabelFits.get(), "dialog action buttons should reserve enough width for full labels");
     }
 
     private static void resize(AppSession session, double width, double height) throws Exception {

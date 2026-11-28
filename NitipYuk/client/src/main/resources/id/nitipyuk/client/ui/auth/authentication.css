@@ -327,10 +327,12 @@
 .market-dialog .content.label {
     -fx-font-size: 14px;
     -fx-text-fill: #586379;
+    -fx-wrap-text: true;
+    -fx-max-width: 480px;
 }
 
 .market-dialog .button {
-    -fx-min-width: 122px;
+    -fx-min-width: 160px;
 }
 
 .market-dialog .text-field:focused,
