@@ -282,7 +282,7 @@ class MarketplaceDelayedResponseFxTest {
             awaitFx(() -> "Detail Titipan".equals(controllerRef.get().currentTitle())
                             && containsText(stageRef.get().getScene().getRoot(), "Titipan versi terbaru dari server")
                             && containsText(stageRef.get().getScene().getRoot(),
-                                    "Informasi titipan telah berubah. Periksa kembali sebelum melanjutkan."),
+                                    "Titipan berubah. Muat ulang sebelum melanjutkan."),
                     Duration.ofSeconds(5));
             fx(() -> {
                 assertEquals("ACCEPTED", peer.orderStatus);
@@ -291,6 +291,30 @@ class MarketplaceDelayedResponseFxTest {
                 saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-06-version-conflict-refresh.png"));
                 scrollRef.get().setVvalue(1.0);
                 saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-07-version-conflict-notice.png"));
+                return null;
+            });
+
+            peer.failNextOrderDetail.set(true);
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Mulai pembelian").fire();
+                return null;
+            });
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(),
+                            "Tahap pembelian dimulai.")
+                            && containsText(stageRef.get().getScene().getRoot(), "Server sedang sibuk.")
+                            && button(stageRef.get().getScene().getRoot(), "Coba muat ulang") != null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-08-confirmed-action-detail-read-failure.png"));
+                button(stageRef.get().getScene().getRoot(), "Coba muat ulang").fire();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Catat pembelian & mulai antar") != null
+                            && containsText(stageRef.get().getScene().getRoot(), "Tahap pembelian dimulai.")
+                            && !containsText(stageRef.get().getScene().getRoot(), "Server sedang sibuk."),
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-09-confirmed-action-detail-retry-recovered.png"));
                 return null;
             });
         } finally {
@@ -413,6 +437,7 @@ class MarketplaceDelayedResponseFxTest {
         private final AtomicInteger orderVersion = new AtomicInteger(2);
         private final AtomicReference<String> operationId = new AtomicReference<>();
         private final AtomicBoolean holdNextOrderDetail = new AtomicBoolean();
+        private final AtomicBoolean failNextOrderDetail = new AtomicBoolean();
         private final AtomicBoolean delayedOrderDetailReply = new AtomicBoolean();
         private final AtomicBoolean orderDetailReleaseDeadlineExceeded = new AtomicBoolean();
         private final AtomicBoolean conflictNextTransition = new AtomicBoolean();
@@ -465,6 +490,15 @@ class MarketplaceDelayedResponseFxTest {
                                         request.action(), new ProtocolError(ProtocolErrorCode.VERSION_CONFLICT,
                                                 "Synthetic concurrent order update"));
                                 FrameCodec.write(new WireFrame(FrameType.JSON, conflict.toJsonBytes()),
+                                        socket.getOutputStream());
+                                continue;
+                            }
+                            if ("ORDER_GET".equals(request.action())
+                                    && failNextOrderDetail.compareAndSet(true, false)) {
+                                ProtocolEnvelope unavailable = ProtocolEnvelope.failure(request.requestId(),
+                                        request.action(), new ProtocolError(ProtocolErrorCode.SERVER_BUSY,
+                                                "Synthetic temporary read failure"));
+                                FrameCodec.write(new WireFrame(FrameType.JSON, unavailable.toJsonBytes()),
                                         socket.getOutputStream());
                                 continue;
                             }

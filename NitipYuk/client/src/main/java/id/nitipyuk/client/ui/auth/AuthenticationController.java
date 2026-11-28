@@ -589,6 +589,7 @@ public final class AuthenticationController implements AutoCloseable {
         manage(wordmark, !compact);
         manage(icon, compact);
         for (Button nav : List.of(homeNav, exploreNav, myOrdersNav, profileNav, logoutButton)) {
+            nav.setText(compact ? "" : nav.getAccessibleText());
             nav.setContentDisplay(compact ? ContentDisplay.GRAPHIC_ONLY : ContentDisplay.LEFT);
             nav.setAlignment(compact ? Pos.CENTER : Pos.CENTER_LEFT);
         }

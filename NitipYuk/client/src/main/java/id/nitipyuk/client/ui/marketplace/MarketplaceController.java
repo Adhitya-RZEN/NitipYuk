@@ -32,6 +32,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
@@ -42,8 +43,11 @@ import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.Separator;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
@@ -66,7 +70,7 @@ public final class MarketplaceController implements AutoCloseable {
     private static final NumberFormat RUPIAH = NumberFormat.getIntegerInstance(Locale.forLanguageTag("id-ID"));
 
     private final VBox view = new VBox(16);
-    private final HBox recoveryBanner = new HBox(12);
+    private final FlowPane recoveryBanner = new FlowPane(10, 10);
     private final Label recoveryText = new Label();
     private final Button checkOutcomeButton = new Button("Periksa hasil");
     private final Button retryOperationButton = new Button("Ulangi tindakan tersimpan");
@@ -81,6 +85,8 @@ public final class MarketplaceController implements AutoCloseable {
     private OrderClientService orders;
     private final PendingMutationRegistry pendingMutations = new PendingMutationRegistry();
     private OrderSummary selectedOrder;
+    private UUID detailRequestId;
+    private String detailSuccessNotice;
     private Screen currentScreen = Screen.DASHBOARD;
     private Screen returnScreen = Screen.EXPLORE;
     private Screen listOrigin = Screen.EXPLORE;
@@ -93,6 +99,7 @@ public final class MarketplaceController implements AutoCloseable {
     private boolean busy;
     private boolean operationRequestInFlight;
     private boolean canonicalRefreshRequired;
+    private boolean detailSuccessReadPending;
     private String notice;
     private boolean noticeIsError;
     private FormDraft draft;
@@ -147,6 +154,9 @@ public final class MarketplaceController implements AutoCloseable {
         endpoint = null;
         orders = null;
         selectedOrder = null;
+        detailRequestId = null;
+        detailSuccessNotice = null;
+        detailSuccessReadPending = false;
         busy = false;
         screenBody.getChildren().clear();
         setActivity(null);
@@ -200,8 +210,13 @@ public final class MarketplaceController implements AutoCloseable {
         recoveryBanner.getStyleClass().add("market-recovery-banner");
         recoveryBanner.setAlignment(Pos.CENTER_LEFT);
         recoveryText.setWrapText(true);
-        recoveryText.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(recoveryText, Priority.ALWAYS);
+        recoveryText.setMinWidth(0);
+        recoveryText.setPrefWidth(420);
+        recoveryText.setMaxWidth(520);
+        recoveryBanner.widthProperty().addListener((observable, oldWidth, width) -> {
+            double available = Math.max(200, width.doubleValue() - 28);
+            recoveryText.setPrefWidth(Math.min(520, available));
+        });
         checkOutcomeButton.getStyleClass().add("button-outline");
         retryOperationButton.getStyleClass().add("button-primary");
         checkOutcomeButton.setOnAction(event -> checkPendingOutcome());
@@ -222,6 +237,11 @@ public final class MarketplaceController implements AutoCloseable {
     private void showScreen(Screen screen) {
         if (orders == null && screen != Screen.DASHBOARD) {
             return;
+        }
+        if (screen != Screen.DETAIL) {
+            detailRequestId = null;
+            detailSuccessNotice = null;
+            detailSuccessReadPending = false;
         }
         currentScreen = screen;
         if (screen == Screen.DASHBOARD) {
@@ -352,7 +372,8 @@ public final class MarketplaceController implements AutoCloseable {
 
     private void renderMyOrders() {
         screenBody.getChildren().setAll(pageIntro("Pantau titipan yang kamu minta dan yang kamu bantu."));
-        HBox filters = new HBox(12);
+        FlowPane filters = new FlowPane(12, 10);
+        filters.getStyleClass().add("market-filter-row");
         filters.setAlignment(Pos.CENTER_LEFT);
         ComboBox<OrderClientService.Scope> scope = new ComboBox<>();
         scope.getItems().setAll(OrderClientService.Scope.ALL, OrderClientService.Scope.REQUESTED,
@@ -455,127 +476,401 @@ public final class MarketplaceController implements AutoCloseable {
 
     private void renderDetail() {
         if (selectedOrder == null) {
-            screenBody.getChildren().setAll(emptyState("Titipan tidak dipilih", "Pilih titipan dari daftar."),
-                    outlineButton("Kembali", this::goBack));
-            if (notice != null) {
-                screenBody.getChildren().add(messageBox(notice, noticeIsError));
+            screenBody.getChildren().setAll(pageHeader("Detail titipan", "", outlineButton("Kembali", this::goBack)));
+            addNoticeAtTop();
+            screenBody.getChildren().add(emptyState("Detail belum tersedia",
+                    detailRequestId == null ? "Kembali ke daftar titipan untuk melanjutkan."
+                            : "Coba muat ulang atau kembali ke daftar titipan."));
+            if (detailRequestId != null) {
+                screenBody.getChildren().add(primaryButton("Coba muat ulang", this::retryCurrentRead));
             }
             return;
         }
         OrderSummary order = selectedOrder;
-        screenBody.getChildren().setAll(pageIntro(order.title(), "Titipan " + order.publicCode()),
-                outlineButton("Kembali", this::goBack));
-        Label status = new Label(statusLabel(order.status()));
-        status.getStyleClass().addAll("status-pill", statusClass(order.status()));
-        VBox card = new VBox(14);
-        card.getStyleClass().add("market-detail-card");
-        card.getChildren().addAll(status,
-                labeledValue("Kode titipan", order.publicCode()),
-                labeledValue("Lokasi pembelian", order.purchaseLocation()),
-                labeledValue("Batas penerimaan", formatDeadline(order.deadlineMs())),
-                labeledValue("Anggaran belanja", money(order.budgetMinor())),
-                labeledValue("Imbalan", money(order.feeMinor())),
-                labeledValue("Perkiraan total", money(estimatedTotal(order.budgetMinor(), order.feeMinor()))));
-        if (!order.details().isBlank()) {
-            card.getChildren().add(labeledValue("Rincian", order.details()));
+        screenBody.getChildren().setAll(pageHeader(order.title(), "Kode titipan · " + order.publicCode(),
+                outlineButton("Kembali", this::goBack)));
+        addNoticeAtTop();
+        if (canonicalRefreshRequired && notice == null) {
+            addInlineNotice("Status belum diperbarui. Muat ulang sebelum melanjutkan.", true);
         }
-        if (!order.notes().isBlank()) {
-            card.getChildren().add(labeledValue("Catatan", order.notes()));
+
+        VBox information = detailInformation(order);
+        VBox summary = new VBox(14);
+        summary.getChildren().add(detailCostSummary(order));
+        Node actions = detailActions(order);
+        if (actions != null) {
+            summary.getChildren().add(actions);
         }
-        if (order.privateDeliveryAddress() != null) {
-            card.getChildren().add(labeledValue("Alamat pengantaran", order.privateDeliveryAddress()));
-        }
-        if (order.runnerDisplayName() != null) {
-            card.getChildren().add(labeledValue("Runner", order.runnerDisplayName()));
-        }
-        if (order.actualCostMinor() != null) {
-            card.getChildren().add(labeledValue("Biaya pembelian aktual", money(order.actualCostMinor())));
-            card.getChildren().add(labeledValue("Total akhir",
-                    money(finalTotal(order.actualCostMinor(), order.feeMinor()))));
-        }
-        screenBody.getChildren().add(card);
+        screenBody.getChildren().add(detailLayout(information, summary));
         if (order.runnerId() != null) {
             screenBody.getChildren().add(fulfillmentProgress(order.status()));
         }
+    }
 
+    private VBox detailInformation(OrderSummary order) {
+        VBox card = detailPanel("Informasi titipan");
+        Label status = new Label(statusLabel(order.status()));
+        status.getStyleClass().addAll("status-pill", statusClass(order.status()));
+        status.setAccessibleText("Status titipan: " + statusLabel(order.status()));
+        card.getChildren().add(status);
+
+        Label itemHeading = sectionHeading("Barang dan lokasi");
+        card.getChildren().add(itemHeading);
+        GridPane facts = new GridPane();
+        facts.setHgap(18);
+        facts.setVgap(14);
+        facts.setMaxWidth(Double.MAX_VALUE);
+        Node location = labeledValue("Lokasi pembelian", order.purchaseLocation());
+        Node deadline = labeledValue("Batas penerimaan", formatDeadline(order.deadlineMs()));
+        Node code = labeledValue("Kode titipan", order.publicCode());
+        facts.add(location, 0, 0);
+        facts.add(deadline, 1, 0);
+        facts.add(code, 0, 1, 2, 1);
+        reflowDetailFacts(order, facts, facts.getWidth());
+        facts.widthProperty().addListener((observable, oldWidth, width) ->
+                reflowDetailFacts(order, facts, width.doubleValue()));
+        card.getChildren().add(facts);
+
+        if (!order.details().isBlank() || !order.notes().isBlank()) {
+            card.getChildren().add(new Separator());
+            card.getChildren().add(sectionHeading("Rincian pengantaran"));
+            if (!order.details().isBlank()) {
+                card.getChildren().add(labeledValue("Barang yang diminta", order.details()));
+            }
+            if (!order.notes().isBlank()) {
+                card.getChildren().add(labeledValue("Catatan untuk runner", order.notes()));
+            }
+        }
+        if (order.privateDeliveryAddress() != null || order.runnerDisplayName() != null) {
+            card.getChildren().add(new Separator());
+            card.getChildren().add(sectionHeading("Pihak yang bertransaksi"));
+            if (order.privateDeliveryAddress() != null) {
+                card.getChildren().add(labeledValue("Alamat pengantaran", order.privateDeliveryAddress()));
+            }
+            if (order.runnerDisplayName() != null) {
+                card.getChildren().add(labeledValue("Runner", order.runnerDisplayName()));
+            }
+        }
+        return card;
+    }
+
+    private VBox detailCostSummary(OrderSummary order) {
+        VBox card = detailPanel("Ringkasan biaya");
+        card.getStyleClass().add("market-cost-panel");
+        card.getChildren().add(amountSummaryRow("Anggaran belanja", money(order.budgetMinor())));
+        card.getChildren().add(amountSummaryRow("Imbalan runner", money(order.feeMinor())));
+        card.getChildren().add(new Separator());
+        if (order.actualCostMinor() == null) {
+            card.getChildren().add(totalSummary("Perkiraan total",
+                    money(estimatedTotal(order.budgetMinor(), order.feeMinor()))));
+        } else {
+            card.getChildren().add(amountSummaryRow("Biaya pembelian aktual", money(order.actualCostMinor())));
+            card.getChildren().add(totalSummary("Total akhir",
+                    money(finalTotal(order.actualCostMinor(), order.feeMinor()))));
+        }
+        return card;
+    }
+
+    private Node detailActions(OrderSummary order) {
         FlowPane actions = new FlowPane(10, 10);
         actions.setAlignment(Pos.CENTER_LEFT);
+        actions.setMaxWidth(Double.MAX_VALUE);
         if (canonicalRefreshRequired) {
-            actions.getChildren().add(outlineButton("Muat ulang data dari server", this::refreshCurrentOrder));
-            screenBody.getChildren().add(messageBox("Status belum diperbarui. Periksa kembali sebelum bertindak.", true));
+            actions.getChildren().add(contextual(outlineButton("Muat ulang dari server", this::refreshCurrentOrder), order));
         } else {
             if (isRequester(order) && order.status() == OrderStatus.OPEN && !isExpired(order)) {
-                actions.getChildren().add(outlineButton("Ubah titipan", () -> openForm(true)));
-                actions.getChildren().add(outlineButton("Batalkan titipan", () -> cancel(order)));
+                actions.getChildren().add(contextual(outlineButton("Ubah titipan", () -> openForm(true)), order));
+                actions.getChildren().add(contextual(outlineButton("Batalkan titipan", () -> cancel(order)), order));
             } else if (orders != null && !orders.actorId().equals(order.requesterId())
                     && order.status() == OrderStatus.OPEN && !isExpired(order)) {
-                actions.getChildren().add(primaryButton("Ambil titipan", () -> accept(order)));
+                actions.getChildren().add(contextual(primaryButton("Ambil titipan", () -> accept(order)), order));
             } else if (isAssignedRunner(order) && order.status() == OrderStatus.ACCEPTED) {
-                actions.getChildren().add(outlineButton("Batalkan penugasan", () -> cancel(order)));
+                actions.getChildren().add(contextual(outlineButton("Batalkan penugasan", () -> cancel(order)), order));
             } else if (isAssignedRunner(order) && order.status() == OrderStatus.PURCHASING) {
-                actions.getChildren().add(outlineButton("Batalkan jika pembelian gagal", () -> cancel(order)));
+                actions.getChildren().add(contextual(
+                        outlineButton("Batalkan jika pembelian gagal", () -> cancel(order)), order));
             }
             if (isAssignedRunner(order)) {
                 switch (order.status()) {
-                    case ACCEPTED -> actions.getChildren().add(primaryButton(
-                            "Mulai pembelian", () -> transition(order, OrderStatus.PURCHASING, null)));
-                    case PURCHASING -> actions.getChildren().add(primaryButton(
-                            "Catat pembelian & mulai antar", () -> recordPurchase(order)));
-                    case DELIVERING -> actions.getChildren().add(primaryButton(
-                            "Tandai sudah diserahkan", () -> transition(order, OrderStatus.DELIVERED, null)));
+                    case ACCEPTED -> actions.getChildren().add(contextual(primaryButton(
+                            "Mulai pembelian", () -> transition(order, OrderStatus.PURCHASING, null)), order));
+                    case PURCHASING -> actions.getChildren().add(contextual(primaryButton(
+                            "Catat pembelian & mulai antar", () -> recordPurchase(order)), order));
+                    case DELIVERING -> actions.getChildren().add(contextual(primaryButton(
+                            "Tandai sudah diserahkan", () -> transition(order, OrderStatus.DELIVERED, null)), order));
                     default -> { }
                 }
             }
             if (isRequester(order) && order.status() == OrderStatus.DELIVERED) {
-                actions.getChildren().add(primaryButton("Konfirmasi sudah diterima", () -> confirmReceived(order)));
+                actions.getChildren().add(contextual(
+                        primaryButton("Konfirmasi sudah diterima", () -> confirmReceived(order)), order));
             }
             if (isParticipant(order)) {
-                actions.getChildren().add(outlineButton("Lihat riwayat", () -> openHistory(order)));
+                actions.getChildren().add(contextual(outlineButton("Lihat riwayat", () -> openHistory(order)), order));
             }
         }
-        if (!actions.getChildren().isEmpty()) {
-            screenBody.getChildren().add(actions);
+        if (actions.getChildren().isEmpty()) {
+            return null;
         }
-        if (notice != null) {
-            screenBody.getChildren().add(messageBox(notice, noticeIsError));
-        }
+        VBox panel = detailPanel("Tindakan");
+        panel.getChildren().add(actions);
+        return panel;
     }
 
     private Node fulfillmentProgress(OrderStatus status) {
         VBox section = new VBox(8);
         section.getStyleClass().add("market-fulfillment-section");
-        Label heading = new Label("Perjalanan titipan");
-        heading.getStyleClass().add("section-title");
-        section.getChildren().add(heading);
+        section.getChildren().add(sectionHeading("Perjalanan titipan"));
         if (status == OrderStatus.CANCELLED || status == OrderStatus.EXPIRED) {
             Label terminal = new Label(status == OrderStatus.CANCELLED
                     ? "Pemenuhan dibatalkan" : "Batas waktu terlewati");
             terminal.getStyleClass().add("market-fulfillment-terminal");
+            terminal.setAccessibleText("Perjalanan titipan berakhir: " + statusLabel(status));
             section.getChildren().add(terminal);
             return section;
         }
-        FlowPane progress = new FlowPane(8, 8);
-        progress.getStyleClass().add("market-fulfillment-progress");
-        progress.setAccessibleText("Tahap pemenuhan titipan: " + statusLabel(status));
         OrderStatus[] steps = {OrderStatus.ACCEPTED, OrderStatus.PURCHASING, OrderStatus.DELIVERING,
                 OrderStatus.DELIVERED, OrderStatus.COMPLETED};
-        String[] labels = {"Diambil", "Pembelian", "Pengantaran", "Diserahkan", "Selesai"};
+        String[] labels = {"Runner menerima", "Pembelian dimulai", "Pengantaran dimulai",
+                "Menunggu konfirmasi", "Penerimaan dikonfirmasi"};
         int current = java.util.Arrays.asList(steps).indexOf(status);
-        for (int index = 0; index < steps.length; index++) {
-            String stage = labels[index] + (index < current ? " · Selesai" : index == current ? " · Saat ini" : "");
-            Label step = new Label(stage);
-            step.getStyleClass().add("market-fulfillment-step");
-            if (index < current) {
-                step.getStyleClass().add("complete");
-            } else if (index == current) {
-                step.getStyleClass().add("current");
+        section.setAccessibleText("Perjalanan titipan: " + statusLabel(status));
+        VBox track = new VBox();
+        track.getStyleClass().add("market-fulfillment-progress");
+        section.getChildren().add(track);
+        boolean[] compact = {true};
+        track.getChildren().setAll(verticalTimeline(steps, labels, current));
+        section.widthProperty().addListener((observable, oldWidth, width) -> {
+            boolean nextCompact = width.doubleValue() < 760;
+            if (nextCompact != compact[0]) {
+                compact[0] = nextCompact;
+                track.getChildren().setAll(nextCompact
+                        ? verticalTimeline(steps, labels, current)
+                        : horizontalTimeline(steps, labels, current));
             }
-            step.setAccessibleText(labels[index] + (index < current ? ", selesai"
-                    : index == current ? ", tahap sekarang" : ", berikutnya"));
-            progress.getChildren().add(step);
-        }
-        section.getChildren().add(progress);
+        });
         return section;
+    }
+
+    private HBox horizontalTimeline(OrderStatus[] steps, String[] labels, int current) {
+        HBox timeline = new HBox(0);
+        timeline.getStyleClass().add("market-timeline-horizontal");
+        timeline.setAccessibleText(timelineDescription(steps, labels, current));
+        for (int index = 0; index < steps.length; index++) {
+            VBox item = timelineStep(index, labels[index], index, current, true);
+            HBox.setHgrow(item, Priority.ALWAYS);
+            timeline.getChildren().add(item);
+            if (index < steps.length - 1) {
+                Region connector = timelineConnector(index < current, false);
+                HBox.setHgrow(connector, Priority.ALWAYS);
+                timeline.getChildren().add(connector);
+            }
+        }
+        return timeline;
+    }
+
+    private VBox verticalTimeline(OrderStatus[] steps, String[] labels, int current) {
+        VBox timeline = new VBox();
+        timeline.getStyleClass().add("market-timeline-vertical");
+        timeline.setAccessibleText(timelineDescription(steps, labels, current));
+        for (int index = 0; index < steps.length; index++) {
+            HBox item = new HBox(12);
+            item.getStyleClass().add("market-timeline-vertical-step");
+            Label marker = timelineMarker(index, index, current);
+            VBox copy = new VBox(2);
+            Label title = new Label(labels[index]);
+            title.getStyleClass().add("market-timeline-title");
+            Label state = new Label(timelineState(index, current));
+            state.getStyleClass().addAll("market-timeline-state", timelineStateClass(index, current));
+            copy.getChildren().addAll(title, state);
+            item.getChildren().addAll(marker, copy);
+            item.setAccessibleText("Tahap " + (index + 1) + " dari " + steps.length + ": " + labels[index]
+                    + ", " + timelineState(index, current));
+            timeline.getChildren().add(item);
+            if (index < steps.length - 1) {
+                Region connector = timelineConnector(index < current, true);
+                connector.setTranslateX(13);
+                timeline.getChildren().add(connector);
+            }
+        }
+        return timeline;
+    }
+
+    private VBox timelineStep(int index, String label, int number, int current, boolean horizontal) {
+        VBox step = new VBox(7);
+        step.getStyleClass().add("market-timeline-step");
+        step.setAlignment(horizontal ? Pos.CENTER : Pos.CENTER_LEFT);
+        step.setMinWidth(horizontal ? 70 : 0);
+        Label marker = timelineMarker(index, number, current);
+        Label title = new Label(label);
+        title.getStyleClass().add("market-timeline-title");
+        title.setWrapText(true);
+        title.setMaxWidth(Double.MAX_VALUE);
+        Label state = new Label(timelineState(index, current));
+        state.getStyleClass().addAll("market-timeline-state", timelineStateClass(index, current));
+        step.getChildren().addAll(marker, title, state);
+        step.setAccessibleText("Tahap " + (index + 1) + " dari 5: " + label + ", " + timelineState(index, current));
+        return step;
+    }
+
+    private Label timelineMarker(int index, int number, int current) {
+        Label marker = new Label(Integer.toString(number + 1));
+        marker.getStyleClass().addAll("market-timeline-marker", timelineStateClass(index, current));
+        marker.setAccessibleText("Tahap " + (number + 1) + ", " + timelineState(index, current));
+        return marker;
+    }
+
+    private Region timelineConnector(boolean completed, boolean vertical) {
+        Region connector = new Region();
+        connector.getStyleClass().add("market-timeline-connector");
+        if (completed) {
+            connector.getStyleClass().add("complete");
+        }
+        if (vertical) {
+            connector.getStyleClass().add("vertical");
+        }
+        return connector;
+    }
+
+    private static String timelineState(int index, int current) {
+        if (index < current) {
+            return "Selesai";
+        }
+        if (index > current) {
+            return "Berikutnya";
+        }
+        if (current == 3) {
+            return "Menunggu konfirmasi";
+        }
+        return current == 4 ? "Selesai" : "Tahap saat ini";
+    }
+
+    private static String timelineStateClass(int index, int current) {
+        return index < current ? "complete" : index == current ? "current" : "upcoming";
+    }
+
+    private static String timelineDescription(OrderStatus[] steps, String[] labels, int current) {
+        StringBuilder description = new StringBuilder("Tahapan pemenuhan: ");
+        for (int index = 0; index < steps.length; index++) {
+            if (index > 0) {
+                description.append("; ");
+            }
+            description.append(labels[index]).append(' ').append(timelineState(index, current));
+        }
+        return description.toString();
+    }
+
+    private GridPane detailLayout(Node information, Node summary) {
+        GridPane layout = new GridPane();
+        layout.getStyleClass().add("market-detail-layout");
+        layout.setHgap(16);
+        layout.setVgap(16);
+        layout.setMaxWidth(Double.MAX_VALUE);
+        layout.add(information, 0, 0);
+        layout.add(summary, 0, 1);
+        GridPane.setHgrow(information, Priority.ALWAYS);
+        GridPane.setHgrow(summary, Priority.ALWAYS);
+        information.setAccessibleText("Informasi titipan");
+        summary.setAccessibleText("Ringkasan biaya dan tindakan");
+        boolean[] stacked = {true};
+        layout.widthProperty().addListener((observable, oldWidth, width) -> {
+            boolean nextStacked = width.doubleValue() < 860;
+            if (nextStacked != stacked[0]) {
+                stacked[0] = nextStacked;
+                layout.getColumnConstraints().clear();
+                layout.getRowConstraints().clear();
+                layout.getChildren().clear();
+                if (nextStacked) {
+                    layout.getColumnConstraints().add(percentColumn(100));
+                    layout.add(information, 0, 0);
+                    layout.add(summary, 0, 1);
+                } else {
+                    layout.getColumnConstraints().addAll(percentColumn(62), percentColumn(38));
+                    layout.add(information, 0, 0);
+                    layout.add(summary, 1, 0);
+                }
+                GridPane.setHgrow(information, Priority.ALWAYS);
+                GridPane.setHgrow(summary, Priority.ALWAYS);
+            }
+        });
+        return layout;
+    }
+
+    private static ColumnConstraints percentColumn(double width) {
+        ColumnConstraints column = new ColumnConstraints();
+        column.setPercentWidth(width);
+        column.setHgrow(Priority.ALWAYS);
+        column.setMinWidth(0);
+        return column;
+    }
+
+    private void reflowDetailFacts(OrderSummary order, GridPane facts, double width) {
+        if (width <= 0) {
+            return;
+        }
+        boolean compact = width < 470;
+        facts.getColumnConstraints().clear();
+        facts.getChildren().clear();
+        if (compact) {
+            facts.getColumnConstraints().add(percentColumn(100));
+            facts.add(labeledValue("Lokasi pembelian", order.purchaseLocation()), 0, 0);
+            facts.add(labeledValue("Batas penerimaan", formatDeadline(order.deadlineMs())), 0, 1);
+            facts.add(labeledValue("Kode titipan", order.publicCode()), 0, 2);
+        } else {
+            facts.getColumnConstraints().addAll(percentColumn(50), percentColumn(50));
+            facts.add(labeledValue("Lokasi pembelian", order.purchaseLocation()), 0, 0);
+            facts.add(labeledValue("Batas penerimaan", formatDeadline(order.deadlineMs())), 1, 0);
+            facts.add(labeledValue("Kode titipan", order.publicCode()), 0, 1, 2, 1);
+        }
+    }
+
+    private VBox detailPanel(String heading) {
+        VBox panel = new VBox(14);
+        panel.getStyleClass().add("market-detail-card");
+        panel.setMaxWidth(Double.MAX_VALUE);
+        panel.getChildren().add(sectionHeading(heading));
+        return panel;
+    }
+
+    private Label sectionHeading(String text) {
+        Label heading = new Label(text);
+        heading.getStyleClass().add("market-detail-section-heading");
+        return heading;
+    }
+
+    private Node amountSummaryRow(String caption, String amount) {
+        HBox row = new HBox(12);
+        row.getStyleClass().add("market-cost-row");
+        Label label = new Label(caption);
+        label.getStyleClass().add("body-secondary");
+        label.setWrapText(true);
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Label value = new Label(amount);
+        value.getStyleClass().add("market-cost-value");
+        value.setWrapText(true);
+        value.setAccessibleText(caption + ": " + amount);
+        row.getChildren().addAll(label, spacer, value);
+        return row;
+    }
+
+    private Node totalSummary(String caption, String amount) {
+        VBox total = new VBox(4);
+        total.getStyleClass().add("market-cost-total");
+        Label label = new Label(caption);
+        label.getStyleClass().add("field-hint");
+        Label value = new Label(amount);
+        value.getStyleClass().add("market-cost-total-value");
+        value.setWrapText(true);
+        value.setAccessibleText(caption + ": " + amount);
+        total.getChildren().addAll(label, value);
+        return total;
+    }
+
+    private Button contextual(Button button, OrderSummary order) {
+        button.setAccessibleText(button.getText() + " untuk " + order.title());
+        button.setAccessibleHelp("Titipan " + order.publicCode());
+        return button;
     }
 
     private void transition(OrderSummary order, OrderStatus target, Long actualCostMinor) {
@@ -594,7 +889,7 @@ public final class MarketplaceController implements AutoCloseable {
             return;
         }
         submitMutation(retained, transitionSuccessText(target),
-                receipt -> openDetail(receipt.orderId(), Screen.MY_ORDERS));
+                (receipt, text) -> openDetail(receipt.orderId(), Screen.MY_ORDERS, text));
     }
 
     private void recordPurchase(OrderSummary order) {
@@ -604,10 +899,10 @@ public final class MarketplaceController implements AutoCloseable {
         long session = sessionGeneration;
         TextInputDialog dialog = new TextInputDialog(order.actualCostMinor() == null
                 ? "" : Long.toString(order.actualCostMinor()));
-        dialog.initOwner(ownerWindow);
+        styleDialog(dialog);
         dialog.setTitle("Catat biaya pembelian");
-        dialog.setHeaderText("Biaya aktual harus sesuai pembelian dan tidak melebihi anggaran.");
-        dialog.setContentText("Biaya aktual (Rupiah):");
+        dialog.setHeaderText("Masukkan jumlah sesuai pembelian. Nilainya tidak boleh melebihi anggaran.");
+        dialog.setContentText("Biaya aktual dalam Rupiah:");
         var answer = dialog.showAndWait();
         if (answer.isEmpty() || !mutationContextStillCurrent(order, session)) {
             return;
@@ -640,7 +935,7 @@ public final class MarketplaceController implements AutoCloseable {
         }
         long session = sessionGeneration;
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-        confirm.initOwner(ownerWindow);
+        styleDialog(confirm);
         confirm.setTitle("Konfirmasi penerimaan");
         confirm.setHeaderText("Apakah titipan sudah kamu terima?");
         confirm.setContentText("Konfirmasi ini menandai titipan selesai. Tidak ada pembayaran yang dilakukan di aplikasi.");
@@ -657,7 +952,7 @@ public final class MarketplaceController implements AutoCloseable {
             return;
         }
         submitMutation(operation, "Penerimaan dikonfirmasi.",
-                receipt -> openDetail(receipt.orderId(), Screen.MY_ORDERS));
+                (receipt, text) -> openDetail(receipt.orderId(), Screen.MY_ORDERS, text));
     }
 
     private static String transitionSuccessText(OrderStatus target) {
@@ -680,11 +975,16 @@ public final class MarketplaceController implements AutoCloseable {
             }
             setActivity(null);
             if (failure != null) {
-                showReadFailure(failure);
+                showDetailReadFailure(failure);
                 return;
             }
+            detailRequestId = null;
             selectedOrder = result;
-            if (successNotice != null) {
+            if (detailSuccessReadPending && detailSuccessNotice != null) {
+                notice = detailSuccessNotice;
+                noticeIsError = false;
+                detailSuccessReadPending = false;
+            } else if (successNotice != null) {
                 notice = successNotice;
                 noticeIsError = false;
             }
@@ -694,14 +994,18 @@ public final class MarketplaceController implements AutoCloseable {
 
     private void renderHistory() {
         if (selectedOrder == null) {
-            screenBody.getChildren().setAll(emptyState("Titipan tidak dipilih", "Pilih titipan untuk melihat riwayat."),
-                    outlineButton("Kembali", this::goBack));
+            screenBody.getChildren().setAll(pageHeader("Riwayat titipan", "", outlineButton("Kembali", this::goBack)),
+                    emptyState("Titipan tidak dipilih", "Pilih titipan untuk melihat riwayat."));
+            addNoticeAtTop();
             return;
         }
         OrderSummary order = selectedOrder;
-        screenBody.getChildren().setAll(pageIntro("Riwayat · " + order.publicCode(), "Urutan perubahan status tersimpan di server."),
-                outlineButton("Kembali ke detail", () -> showScreen(Screen.DETAIL)));
+        screenBody.getChildren().setAll(pageHeader(order.title(), "Perubahan status · " + order.publicCode(),
+                outlineButton("Kembali ke detail", () -> showScreen(Screen.DETAIL))));
+        addNoticeAtTop();
         VBox entries = new VBox(8);
+        entries.getStyleClass().add("market-history-list");
+        entries.setMaxWidth(980);
         screenBody.getChildren().add(entries);
         screenBody.getChildren().add(pageControls(() -> loadHistory(Math.max(0, pageIndex - 1)),
                 () -> loadHistory(pageIndex + 1)));
@@ -757,10 +1061,15 @@ public final class MarketplaceController implements AutoCloseable {
         }
         FormDraft form = draft;
         screenBody.getChildren().clear();
-        screenBody.getChildren().add(pageIntro("Isi lokasi pembelian, tujuan, dan perkiraan biaya."));
+        screenBody.getChildren().add(pageIntro(edit ? "Perbarui informasi sebelum titipan diambil runner."
+                : "Lengkapi barang, pengantaran, biaya, dan batas waktunya."));
+        if (!form.stale) {
+            addNoticeAtTop();
+        }
         VBox panel = new VBox(15);
         panel.getStyleClass().add("form-panel");
-        panel.setMaxWidth(760);
+        panel.setMaxWidth(960);
+        panel.getChildren().add(sectionHeading("Barang dan lokasi"));
         form.titleField = field(panel, "Nama barang atau titipan", "title", form.title, "Contoh: Kopi dan roti");
         form.titleField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.title = newValue;
@@ -777,6 +1086,7 @@ public final class MarketplaceController implements AutoCloseable {
             form.purchaseLocation = newValue;
             form.touch();
         });
+        panel.getChildren().add(sectionHeading("Pengantaran"));
         form.addressField = field(panel, "Alamat pengantaran pribadi", "privateDeliveryAddress",
                 form.privateAddress, "Hanya terlihat oleh pihak yang bertransaksi");
         form.addressField.textProperty().addListener((observable, oldValue, newValue) -> {
@@ -791,6 +1101,7 @@ public final class MarketplaceController implements AutoCloseable {
             form.notes = newValue;
             form.touch();
         });
+        panel.getChildren().add(sectionHeading("Perkiraan biaya"));
         form.budgetField = field(panel, "Anggaran belanja (Rp)", "budgetMinor", form.budget, "Angka bulat, tanpa titik");
         form.budgetField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.budget = newValue;
@@ -810,6 +1121,7 @@ public final class MarketplaceController implements AutoCloseable {
             updateDraftEstimate(form, estimate);
         });
         panel.getChildren().add(estimate);
+        panel.getChildren().add(sectionHeading("Batas waktu"));
         HBox deadlineRow = new HBox(12);
         deadlineRow.setAlignment(Pos.CENTER_LEFT);
         VBox dateBox = new VBox(6);
@@ -835,19 +1147,15 @@ public final class MarketplaceController implements AutoCloseable {
         deadlineRow.getChildren().addAll(dateBox, timeBox);
         panel.getChildren().add(deadlineRow);
         screenBody.getChildren().add(panel);
-        HBox buttons = buttonRow(primaryButton(edit ? "Simpan perubahan" : "Publikasikan titipan",
+        FlowPane buttons = buttonRow(primaryButton(edit ? "Simpan perubahan" : "Publikasikan titipan",
                         () -> saveForm(form, edit)),
                 outlineButton("Kembali", this::goBack));
         screenBody.getChildren().add(buttons);
         if (edit && form.stale) {
-            screenBody.getChildren().add(messageBox(
-                    "Titipan berubah sejak formulir ini dibuka. Muat ulang versi terbaru sebelum menyimpan.", true));
+            addInlineNotice("Titipan berubah. Muat ulang versi terbaru sebelum menyimpan.", true);
             screenBody.getChildren().add(outlineButton(canonicalRefreshRequired
                     ? "Coba muat ulang dari server" : "Gunakan versi terbaru (ganti perubahan lokal)",
                     canonicalRefreshRequired ? this::refreshCurrentOrder : this::reloadEditDraft));
-        }
-        if (notice != null) {
-            screenBody.getChildren().add(messageBox(notice, noticeIsError));
         }
     }
 
@@ -931,8 +1239,8 @@ public final class MarketplaceController implements AutoCloseable {
             return;
         }
         submitMutation(operation, edit ? "Perubahan titipan tersimpan." : "Titipan berhasil dipublikasikan.",
-                receipt -> {
-                    openDetail(receipt.orderId(), edit ? listOrigin : Screen.MY_ORDERS);
+                (receipt, text) -> {
+                    openDetail(receipt.orderId(), edit ? listOrigin : Screen.MY_ORDERS, text);
                 });
     }
 
@@ -942,7 +1250,7 @@ public final class MarketplaceController implements AutoCloseable {
         }
         long session = sessionGeneration;
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-        confirm.initOwner(ownerWindow);
+        styleDialog(confirm);
         confirm.setTitle("Ambil titipan");
         confirm.setHeaderText("Kamu akan menjadi runner untuk titipan ini.");
         confirm.setContentText(order.title() + " · " + order.publicCode());
@@ -962,7 +1270,8 @@ public final class MarketplaceController implements AutoCloseable {
         if (operation == null) {
             return;
         }
-        submitMutation(operation, "Titipan berhasil diambil.", receipt -> openDetail(receipt.orderId(), listOrigin));
+        submitMutation(operation, "Titipan berhasil diambil.",
+                (receipt, text) -> openDetail(receipt.orderId(), listOrigin, text));
     }
 
     private void cancel(OrderSummary order) {
@@ -972,7 +1281,7 @@ public final class MarketplaceController implements AutoCloseable {
         long session = sessionGeneration;
         boolean runnerCancellation = isAssignedRunner(order);
         TextInputDialog dialog = new TextInputDialog();
-        dialog.initOwner(ownerWindow);
+        styleDialog(dialog);
         dialog.setTitle("Batalkan titipan");
         dialog.setHeaderText(runnerCancellation ? "Konfirmasi pembatalan penugasan" : "Batalkan titipan yang kamu buat?");
         dialog.setContentText(runnerCancellation ? "Jelaskan alasan pembatalan (wajib):" : "Alasan (boleh dikosongkan):");
@@ -1012,12 +1321,13 @@ public final class MarketplaceController implements AutoCloseable {
         if (operation == null) {
             return;
         }
-        submitMutation(operation, "Titipan dibatalkan.", receipt -> openDetail(receipt.orderId(), listOrigin));
+        submitMutation(operation, "Titipan dibatalkan.",
+                (receipt, text) -> openDetail(receipt.orderId(), listOrigin, text));
     }
 
     private boolean confirmNoSpending() {
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-        confirm.initOwner(ownerWindow);
+        styleDialog(confirm);
         confirm.setTitle("Konfirmasi pembelian gagal");
         confirm.setHeaderText("Pastikan tidak ada uang yang sudah dibelanjakan.");
         confirm.setContentText("Pembatalan ini menyatakan pembelian gagal dan tidak ada pengeluaran.");
@@ -1025,7 +1335,20 @@ public final class MarketplaceController implements AutoCloseable {
                 .getButtonData() == javafx.scene.control.ButtonBar.ButtonData.OK_DONE;
     }
 
-    private void submitMutation(PendingOrderMutation operation, String successText, Consumer<MutationReceipt> after) {
+    private void styleDialog(Dialog<?> dialog) {
+        dialog.initOwner(ownerWindow);
+        DialogPane pane = dialog.getDialogPane();
+        pane.setMinWidth(520);
+        pane.setPrefWidth(520);
+        pane.getStyleClass().add("market-dialog");
+        pane.getStylesheets().add(MarketplaceController.class.getResource(
+                "/id/nitipyuk/client/ui/design-preview.css").toExternalForm());
+        pane.getStylesheets().add(MarketplaceController.class.getResource(
+                "/id/nitipyuk/client/ui/auth/authentication.css").toExternalForm());
+    }
+
+    private void submitMutation(PendingOrderMutation operation, String successText,
+            BiConsumer<MutationReceipt, String> after) {
         if (!requireSession()) {
             return;
         }
@@ -1073,8 +1396,7 @@ public final class MarketplaceController implements AutoCloseable {
             pendingMutations.resolve(operation);
             renderRecoveryBanner();
             if (stillOnSubmittedScreen) {
-                after.accept(receipt);
-                showNotice(successText, false);
+                after.accept(receipt, successText);
             } else {
                 showScreen(currentScreen);
             }
@@ -1086,7 +1408,8 @@ public final class MarketplaceController implements AutoCloseable {
         if (operation == null || !isRetryAllowed(operation) || orders == null || busy) {
             return;
         }
-        submitMutation(operation, "Tindakan selesai tersimpan.", receipt -> openDetail(receipt.orderId(), listOrigin));
+        submitMutation(operation, "Tindakan selesai tersimpan.",
+                (receipt, text) -> openDetail(receipt.orderId(), listOrigin, text));
     }
 
     private void checkPendingOutcome() {
@@ -1254,6 +1577,12 @@ public final class MarketplaceController implements AutoCloseable {
                         draft.stale = true;
                     }
                     selectedOrder = result;
+                    if (refreshScreen == Screen.DETAIL && detailSuccessReadPending
+                            && detailSuccessNotice != null) {
+                        notice = detailSuccessNotice;
+                        noticeIsError = false;
+                        detailSuccessReadPending = false;
+                    }
                     if (currentScreen == Screen.EDIT) {
                         renderForm(true);
                     } else {
@@ -1270,6 +1599,9 @@ public final class MarketplaceController implements AutoCloseable {
                         currentScreen = Screen.DETAIL;
                         notice = "Titipan tidak tersedia atau kamu tidak memiliki akses.";
                         noticeIsError = true;
+                        if (refreshScreen == Screen.DETAIL) {
+                            retainConfirmedDetailNoticeOnReadFailure();
+                        }
                         presentationChanged.accept(new Presentation(
                                 Screen.DETAIL.title, currentSection(), captureState()));
                         renderDetail();
@@ -1278,6 +1610,8 @@ public final class MarketplaceController implements AutoCloseable {
                             notice = messageFor(code);
                             noticeIsError = true;
                             renderForm(true);
+                        } else if (detailSuccessNotice != null) {
+                            showDetailReadFailure(failure);
                         } else {
                             showNotice(messageFor(code), true);
                         }
@@ -1309,6 +1643,9 @@ public final class MarketplaceController implements AutoCloseable {
         }
         returnScreen = from == Screen.DETAIL ? listOrigin : from;
         selectedOrder = null;
+        detailRequestId = orderId;
+        detailSuccessNotice = successNotice;
+        detailSuccessReadPending = false;
         canonicalRefreshRequired = false;
         currentScreen = Screen.DETAIL;
         requestGeneration++;
@@ -1374,32 +1711,79 @@ public final class MarketplaceController implements AutoCloseable {
     private void showReadFailure(Throwable failure) {
         ProtocolErrorCode code = errorCode(failure);
         if (code == ProtocolErrorCode.AUTH_REQUIRED) {
-            showNotice("Sesi berakhir. Hubungkan kembali, lalu masuk lagi.", true);
+            showNotice("Sesi berakhir. Sambungkan kembali ke server, lalu masuk lagi.", true);
         } else if (code == ProtocolErrorCode.NOT_FOUND || code == ProtocolErrorCode.FORBIDDEN) {
+            detailRequestId = null;
             showNotice("Titipan tidak tersedia atau kamu tidak memiliki akses.", true);
         } else if (code != null) {
             showNotice(messageFor(code), true);
         } else {
-            showNotice("Tidak dapat memuat data. Periksa koneksi lalu coba lagi.", true);
+            showNotice("Data belum dapat dimuat. Periksa koneksi, lalu coba lagi.", true);
         }
-        screenBody.getChildren().add(messageBox(notice, true));
+    }
+
+    private void showDetailReadFailure(Throwable failure) {
+        showReadFailure(failure);
+        retainConfirmedDetailNoticeOnReadFailure();
+        if (detailSuccessNotice != null) {
+            renderDetail();
+        }
+    }
+
+    private void retainConfirmedDetailNoticeOnReadFailure() {
+        if (detailSuccessNotice == null || notice == null || notice.isBlank()) {
+            return;
+        }
+        notice = detailSuccessNotice + " " + notice;
+        noticeIsError = true;
+        detailSuccessReadPending = true;
     }
 
     private void showNotice(String text, boolean error) {
         notice = text;
         noticeIsError = error;
-        if (currentScreen == Screen.CREATE || currentScreen == Screen.EDIT) {
-            screenBody.getChildren().removeIf(node -> "marketNotice".equals(node.getId()));
-            Label message = messageBox(text, error);
-            message.setId("marketNotice");
-            screenBody.getChildren().add(message);
-        } else if (currentScreen == Screen.DETAIL && selectedOrder != null) {
+        if (currentScreen == Screen.DETAIL) {
             renderDetail();
         } else {
             renderRecoveryBanner();
-            if (text != null) {
-                screenBody.getChildren().add(messageBox(text, error));
+            addNoticeAtTop();
+        }
+    }
+
+    private void addNoticeAtTop() {
+        if (notice != null && !notice.isBlank()) {
+            addInlineNotice(notice, noticeIsError);
+        }
+    }
+
+    private void addInlineNotice(String text, boolean error) {
+        screenBody.getChildren().removeIf(node -> "marketNotice".equals(node.getId()));
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        Label message = messageBox(text, error);
+        message.setId("marketNotice");
+        message.setAccessibleRole(javafx.scene.AccessibleRole.TEXT);
+        int position = screenBody.getChildren().isEmpty() ? 0 : 1;
+        screenBody.getChildren().add(position, message);
+    }
+
+    private void retryCurrentRead() {
+        switch (currentScreen) {
+            case DASHBOARD -> showScreen(Screen.DASHBOARD);
+            case EXPLORE -> loadExplore(pageIndex);
+            case MY_ORDERS -> refreshMyOrders();
+            case DETAIL -> {
+                if (selectedOrder != null) {
+                    refreshCurrentOrder();
+                } else if (detailRequestId != null) {
+                    openDetail(detailRequestId, listOrigin, detailSuccessNotice);
+                } else {
+                    showMyOrders();
+                }
             }
+            case HISTORY -> showScreen(Screen.HISTORY);
+            case CREATE, EDIT -> { }
         }
     }
 
@@ -1425,6 +1809,17 @@ public final class MarketplaceController implements AutoCloseable {
             setActivity(null);
         }
         renderRecoveryBanner();
+    }
+
+    private HBox pageHeader(String titleText, String subtitleText, Button action) {
+        HBox header = new HBox(16);
+        header.getStyleClass().add("market-page-header");
+        header.setAlignment(Pos.TOP_LEFT);
+        VBox title = pageIntro(titleText, subtitleText);
+        title.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(title, Priority.ALWAYS);
+        header.getChildren().addAll(title, action);
+        return header;
     }
 
     private VBox pageIntro(String subtitle) {
@@ -1454,6 +1849,7 @@ public final class MarketplaceController implements AutoCloseable {
     private VBox orderCard(OrderListItem order, Runnable open) {
         VBox card = new VBox(10);
         card.getStyleClass().add("order-card");
+        card.setMaxWidth(720);
         HBox heading = new HBox(8);
         heading.setAlignment(Pos.TOP_LEFT);
         Label title = new Label(order.title());
@@ -1485,7 +1881,7 @@ public final class MarketplaceController implements AutoCloseable {
 
     private VBox historyRow(OrderHistoryEntry entry) {
         VBox row = new VBox(4);
-        row.getStyleClass().add("order-row-card");
+        row.getStyleClass().addAll("order-row-card", "market-history-entry");
         HBox top = new HBox(8);
         top.setAlignment(Pos.CENTER_LEFT);
         Label state = new Label(statusLabel(entry.toStatus()));
@@ -1499,7 +1895,9 @@ public final class MarketplaceController implements AutoCloseable {
         Label reason = new Label(displayHistoryReason(entry));
         reason.setWrapText(true);
         row.getChildren().addAll(top, date, reason);
-        row.setAccessibleText("Versi " + entry.resultingVersion() + ", " + statusLabel(entry.toStatus()));
+        row.setAccessibleText("Perubahan ke " + statusLabel(entry.toStatus()) + " oleh "
+                + entry.actorDisplayName() + ", " + LOCAL_DATE_TIME.format(Instant.ofEpochMilli(entry.occurredAtMs())
+                .atZone(ZoneId.systemDefault())) + ". " + displayHistoryReason(entry));
         return row;
     }
 
@@ -1574,6 +1972,10 @@ public final class MarketplaceController implements AutoCloseable {
             return;
         }
         int columns = width >= threeColumnThreshold ? 3 : width >= twoColumnThreshold ? 2 : 1;
+        if (!grid.getChildren().isEmpty()
+                && grid.getChildren().stream().allMatch(node -> node.getStyleClass().contains("order-card"))) {
+            columns = Math.min(columns, grid.getChildren().size());
+        }
         grid.getColumnConstraints().clear();
         for (int column = 0; column < columns; column++) {
             ColumnConstraints constraint = new ColumnConstraints();
@@ -1604,8 +2006,8 @@ public final class MarketplaceController implements AutoCloseable {
         return button;
     }
 
-    private HBox buttonRow(Button... buttons) {
-        HBox row = new HBox(10, buttons);
+    private FlowPane buttonRow(Button... buttons) {
+        FlowPane row = new FlowPane(10, 10, buttons);
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
     }
@@ -1815,6 +2217,12 @@ public final class MarketplaceController implements AutoCloseable {
         if (entry.toStatus() == OrderStatus.CANCELLED) {
             return reason.isBlank() ? "Titipan dibatalkan." : reason;
         }
+        if (entry.fromStatus() == null && entry.toStatus() == OrderStatus.OPEN) {
+            return "Titipan dipublikasikan.";
+        }
+        if (entry.fromStatus() == OrderStatus.OPEN && entry.toStatus() == OrderStatus.ACCEPTED) {
+            return "Runner menerima titipan.";
+        }
         if (entry.fromStatus() == OrderStatus.OPEN && entry.toStatus() == OrderStatus.OPEN
                 && "ORDER_UPDATED".equals(reason)) {
             return "Detail titipan diperbarui.";
@@ -1833,7 +2241,7 @@ public final class MarketplaceController implements AutoCloseable {
         }
         if (entry.fromStatus() == OrderStatus.DELIVERED && entry.toStatus() == OrderStatus.COMPLETED
                 && "REQUESTER_CONFIRMED_DELIVERY".equals(reason)) {
-            return "Pemesan mengonfirmasi penerimaan titipan.";
+            return "Peminta mengonfirmasi penerimaan titipan.";
         }
         return reason.isBlank() ? "Status diperbarui." : reason;
     }
@@ -1845,11 +2253,16 @@ public final class MarketplaceController implements AutoCloseable {
     private static VBox pageIntro(String headingText, String subtitle) {
         VBox intro = new VBox(5);
         Label heading = new Label(headingText);
-        heading.getStyleClass().add("section-title");
+        heading.setWrapText(true);
+        heading.getStyleClass().add("market-page-heading");
         Label support = new Label(subtitle);
         support.setWrapText(true);
         support.getStyleClass().add("body-secondary");
-        intro.getChildren().addAll(heading, support);
+        intro.getStyleClass().add("market-page-intro");
+        intro.getChildren().add(heading);
+        if (subtitle != null && !subtitle.isBlank()) {
+            intro.getChildren().add(support);
+        }
         return intro;
     }
 
@@ -1867,11 +2280,11 @@ public final class MarketplaceController implements AutoCloseable {
             return "Tidak dapat memuat data. Periksa koneksi lalu coba lagi.";
         }
         return switch (code) {
-            case VERSION_CONFLICT -> "Informasi titipan telah berubah. Periksa kembali sebelum melanjutkan.";
-            case ORDER_NOT_AVAILABLE -> "Titipan ini sudah diambil pengguna lain atau tidak lagi tersedia.";
-            case INVALID_TRANSITION -> "Tindakan ini tidak sesuai dengan status titipan.";
+            case VERSION_CONFLICT -> "Titipan berubah. Muat ulang sebelum melanjutkan.";
+            case ORDER_NOT_AVAILABLE -> "Titipan sudah diambil atau tidak lagi tersedia.";
+            case INVALID_TRANSITION -> "Tindakan ini tidak sesuai dengan tahap titipan.";
             case BUDGET_EXCEEDED -> "Biaya pembelian melebihi anggaran titipan.";
-            case AUTH_REQUIRED -> "Sesi berakhir. Hubungkan kembali, lalu masuk lagi.";
+            case AUTH_REQUIRED -> "Sesi berakhir. Sambungkan kembali, lalu masuk lagi.";
             case NOT_FOUND, FORBIDDEN -> "Titipan tidak tersedia atau kamu tidak memiliki akses.";
             case SERVER_BUSY -> "Server sedang sibuk. Coba lagi sebentar.";
             default -> "Server menolak tindakan. Periksa kembali informasi titipan.";

@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Test;
 class MarketplaceHistoryPresentationTest {
     @Test
     void internalHistoryReasonsAreLocalizedAndUserCancellationReasonsRemainVerbatim() {
-        assertEquals("Status diperbarui.", MarketplaceController.displayHistoryReason(
+        assertEquals("Titipan dipublikasikan.", MarketplaceController.displayHistoryReason(
                 entry(null, OrderStatus.OPEN, "")));
+        assertEquals("Runner menerima titipan.", MarketplaceController.displayHistoryReason(
+                entry(OrderStatus.OPEN, OrderStatus.ACCEPTED, "")));
         assertEquals("Detail titipan diperbarui.", MarketplaceController.displayHistoryReason(
                 entry(OrderStatus.OPEN, OrderStatus.OPEN, "ORDER_UPDATED")));
         assertEquals("Runner memulai pembelian.",
@@ -24,7 +26,7 @@ class MarketplaceHistoryPresentationTest {
         assertEquals("Runner menandai titipan sudah diserahkan.",
                 MarketplaceController.displayHistoryReason(entry(
                         OrderStatus.DELIVERING, OrderStatus.DELIVERED, "RUNNER_REPORTED_DELIVERY")));
-        assertEquals("Pemesan mengonfirmasi penerimaan titipan.",
+        assertEquals("Peminta mengonfirmasi penerimaan titipan.",
                 MarketplaceController.displayHistoryReason(entry(
                         OrderStatus.DELIVERED, OrderStatus.COMPLETED, "REQUESTER_CONFIRMED_DELIVERY")));
         assertEquals("Barang tidak tersedia", MarketplaceController.displayHistoryReason(
