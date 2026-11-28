@@ -525,6 +525,13 @@ public final class OrderService {
                 "WHERE status = 'OPEN' AND deadline_ms <= ?", List.of(timestamp), timestamp));
     }
 
+    /** A cancellable variant used only by the scheduled maintenance worker. */
+    public int expireDueInterruptibly() throws SQLException, InterruptedException {
+        long timestamp = now();
+        return writes.writeInterruptibly(connection -> expireDueInTransaction(connection,
+                "WHERE status = 'OPEN' AND deadline_ms <= ?", List.of(timestamp), timestamp));
+    }
+
     private void expireDueForActor(UUID actorId, long timestamp) throws SQLException {
         List<Object> values = List.of(actorId.toString(), timestamp);
         if (!hasDueOrders("SELECT 1 FROM orders WHERE status = 'OPEN' AND requester_id = ? AND deadline_ms <= ? LIMIT 1",

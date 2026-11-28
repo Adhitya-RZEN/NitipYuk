@@ -14,13 +14,32 @@ public final class WriteCoordinator {
     }
 
     public <T> T write(SqlWork<T> work) throws SQLException {
+        requireTopLevelWork(work);
+        ReentrantLock lock = database.writerLock();
+        lock.lock();
+        return writeLocked(lock, work);
+    }
+
+    /** Acquires the writer lock interruptibly for cancellable background maintenance work. */
+    public <T> T writeInterruptibly(SqlWork<T> work) throws SQLException, InterruptedException {
+        requireTopLevelWork(work);
+        ReentrantLock lock = database.writerLock();
+        lock.lockInterruptibly();
+        if (Thread.currentThread().isInterrupted()) {
+            lock.unlock();
+            throw new InterruptedException("Interrupted before the write transaction started");
+        }
+        return writeLocked(lock, work);
+    }
+
+    private void requireTopLevelWork(SqlWork<?> work) {
         Objects.requireNonNull(work, "work");
         if (database.isWriteActiveOnCurrentThread()) {
             throw new IllegalStateException("Nested write transaction; pass the current connection instead");
         }
+    }
 
-        ReentrantLock lock = database.writerLock();
-        lock.lock();
+    private <T> T writeLocked(ReentrantLock lock, SqlWork<T> work) throws SQLException {
         database.setWriteActiveOnCurrentThread(true);
         try (Connection connection = database.openConnection()) {
             connection.setAutoCommit(false);

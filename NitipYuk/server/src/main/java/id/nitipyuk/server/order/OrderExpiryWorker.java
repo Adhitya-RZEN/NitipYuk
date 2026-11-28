@@ -39,8 +39,13 @@ public final class OrderExpiryWorker implements AutoCloseable {
         }
         try {
             // Drain full batches so no expired OPEN record is left behind by a single pass.
-            while (orders.expireDue() == 200 && !closed.get()) {
+            while (orders.expireDueInterruptibly() == 200 && !closed.get()) {
                 // Continue on this one bounded worker; each batch releases the SQLite write lock.
+            }
+        } catch (InterruptedException exception) {
+            if (!closed.get()) {
+                Thread.currentThread().interrupt();
+                LOGGER.log(Level.FINE, "Order expiry sweep was interrupted before acquiring the write lock.");
             }
         } catch (SQLException exception) {
             LOGGER.log(Level.WARNING, "Order expiry sweep failed; the next scheduled pass will retry.", exception);
@@ -54,7 +59,12 @@ public final class OrderExpiryWorker implements AutoCloseable {
         if (closed.compareAndSet(false, true)) {
             worker.shutdownNow();
             try {
-                worker.awaitTermination(2, TimeUnit.SECONDS);
+                if (!worker.awaitTermination(2, TimeUnit.SECONDS)) {
+                    LOGGER.log(Level.WARNING,
+                            "Order expiry worker remains in an active SQLite operation after the shutdown wait; "
+                                    + "queued lock acquisition is interruptible, but an active JDBC call cannot be forcibly cancelled; "
+                                    + "SQLite busy_timeout bounds database lock waits.");
+                }
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             }

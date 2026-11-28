@@ -944,6 +944,112 @@ class OrderTcpIntegrationTest {
     }
 
     @Test
+    void lostFulfillmentResponseReplaysAfterRestartAndReconnectShowsCanonicalStateAndHistory() throws Exception {
+        try (Fixture fixture = new Fixture(temporaryDirectory.resolve("lost-fulfillment-response.sqlite"))) {
+            UUID orderId;
+            UUID operationId = UUID.randomUUID();
+            JsonObject transition;
+            CountDownLatch committed = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            int originalPort;
+            try (Peer requester = fixture.peer("requester"); Peer runner = fixture.peer("runner")) {
+                originalPort = fixture.server.localPort();
+                orderId = create(requester, fixture.clock.millis() + 60_000);
+                success(runner.request(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), confirmationPayload(orderId, 1)));
+                assertMutation(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                        transitionPayload(orderId, 2, "PURCHASING", null)), orderId, "PURCHASING", 3);
+                transition = transitionPayload(orderId, 3, "DELIVERING", 19_500L);
+            }
+
+            JsonObject requestPayload = transition;
+            fixture.restartWith(new TcpRequestHandler() {
+                @Override
+                public JsonObject handle(String sessionId, ProtocolEnvelope request) throws Exception {
+                    JsonObject response = fixture.applicationHandler.handle(sessionId, request);
+                    if (OrderActions.ORDER_TRANSITION.equals(request.action())
+                            && operationId.toString().equals(request.operationId())) {
+                        committed.countDown();
+                        release.await(5, TimeUnit.SECONDS);
+                    }
+                    return response;
+                }
+
+                @Override
+                public void connectionOpened(String sessionId) {
+                    fixture.applicationHandler.connectionOpened(sessionId);
+                }
+
+                @Override
+                public void connectionClosed(String sessionId) {
+                    fixture.applicationHandler.connectionClosed(sessionId);
+                }
+            });
+            assertEquals(originalPort, fixture.server.localPort(), "restart must bind the same endpoint");
+            try (Peer independentRequester = fixture.peer("requester"); Peer original = fixture.peer("runner")) {
+                original.send(OrderActions.ORDER_TRANSITION, operationId, requestPayload);
+                assertTrue(committed.await(10, TimeUnit.SECONDS), "fulfillment transition committed before reply was blocked");
+                JsonObject whileReplyBlocked = success(independentRequester.request(OrderActions.ORDER_GET, null,
+                        idPayload(orderId))).getAsJsonObject("order");
+                assertEquals("DELIVERING", whileReplyBlocked.get("status").getAsString(),
+                        "committed data is readable on another live session while the original reply is blocked");
+                assertEquals(19_500L, whileReplyBlocked.get("actualCostMinor").getAsLong());
+                original.close();
+                JsonObject afterDisconnect = success(independentRequester.request(OrderActions.ORDER_GET, null,
+                        idPayload(orderId))).getAsJsonObject("order");
+                assertEquals("DELIVERING", afterDisconnect.get("status").getAsString(),
+                        "runner disconnect must not roll back committed data or disturb the requester session");
+                release.countDown();
+            } finally {
+                release.countDown();
+            }
+
+            UUID runnerId = fixture.actorId("runner");
+            waitUntil(() -> fixture.operationCount(runnerId) == 3, Duration.ofSeconds(5));
+            assertEquals("DELIVERING", fixture.orderStatus(orderId));
+            assertEquals(4, fixture.orderVersion(orderId));
+            assertEquals(19_500L, fixture.orderActualCost(orderId));
+            assertEquals(4, fixture.historyCount(orderId));
+
+            fixture.restart();
+            assertEquals(originalPort, fixture.server.localPort(), "recovery must reuse the original endpoint");
+            try (Peer reauthenticatedRunner = fixture.peer("runner")) {
+                JsonObject status = success(reauthenticatedRunner.request(OrderActions.OPERATION_STATUS, null,
+                        fields("operationId", operationId.toString())));
+                assertEquals("COMMITTED", status.get("state").getAsString());
+                assertMutation(reauthenticatedRunner.request(OrderActions.ORDER_TRANSITION, operationId,
+                        requestPayload), orderId, "DELIVERING", 4);
+                assertEquals(3, fixture.operationCount(runnerId), "replay must not create another operation row");
+            }
+
+            try (Peer reauthenticatedRequester = fixture.peer("requester");
+                    Peer independentRunner = fixture.peer("runner")) {
+                JsonObject detail = success(reauthenticatedRequester.request(OrderActions.ORDER_GET, null,
+                        idPayload(orderId))).getAsJsonObject("order");
+                assertEquals("DELIVERING", detail.get("status").getAsString());
+                assertEquals(4, detail.get("version").getAsLong());
+                assertEquals(19_500L, detail.get("actualCostMinor").getAsLong());
+
+                JsonObject requested = success(reauthenticatedRequester.request(OrderActions.MY_ORDERS, null,
+                        myOrders("REQUESTED", "ACTIVE", 0, 10)));
+                assertTrue(requested.getAsJsonArray("orders").asList().stream()
+                        .anyMatch(item -> orderId.toString().equals(item.getAsJsonObject().get("id").getAsString())
+                                && "DELIVERING".equals(item.getAsJsonObject().get("status").getAsString())));
+
+                JsonObject history = success(independentRunner.request(OrderActions.ORDER_HISTORY, null,
+                        historyPayload(orderId, 0, 10)));
+                assertEquals(List.of("OPEN", "ACCEPTED", "PURCHASING", "DELIVERING"),
+                        history.getAsJsonArray("entries").asList().stream()
+                                .map(item -> item.getAsJsonObject().get("toStatus").getAsString()).toList());
+                assertEquals(runnerId, fixture.historyActorId(orderId, 4));
+                assertEquals("PURCHASING", fixture.historyFromStatus(orderId, 4));
+                assertEquals("DELIVERING", fixture.historyToStatus(orderId, 4));
+                assertEquals(4, fixture.historyCount(orderId));
+                assertEquals(4, fixture.operationCount());
+            }
+        }
+    }
+
+    @Test
     void tenItemMaximumLegalListPageFitsTheRealTcpJsonFrame() throws Exception {
         try (Fixture fixture = new Fixture(temporaryDirectory.resolve("bounded-page.sqlite"));
                 Peer requester = fixture.peer("requester"); Peer runner = fixture.peer("runner")) {
@@ -1177,6 +1283,7 @@ class OrderTcpIntegrationTest {
         private final Path path;
         private final MutableClock clock = new MutableClock(START_TIME);
         private final List<Actor> actors = new ArrayList<>();
+        private int port;
         private SqliteDatabase database;
         private WriteCoordinator writes;
         private UserAccountRepository accounts;
@@ -1223,12 +1330,13 @@ class OrderTcpIntegrationTest {
 
         private void start(TcpRequestHandler override) throws IOException {
             TcpServerConfig defaults = TcpServerConfig.defaults();
-            TcpServerConfig config = new TcpServerConfig(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0,
+            TcpServerConfig config = new TcpServerConfig(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port,
                     defaults.maxSessions(), defaults.idleReadTimeout(), defaults.maxFrameDuration(),
                     defaults.maxWriteDuration(), defaults.maxOutboundMessages(), defaults.maxOutboundBytes());
             server = new TcpServer(config, ApplicationRequestHandler.ALL_ACTIONS,
                     override == null ? applicationHandler : override);
             server.start();
+            port = server.localPort();
         }
 
         private Peer peer(String actorKey) throws IOException {

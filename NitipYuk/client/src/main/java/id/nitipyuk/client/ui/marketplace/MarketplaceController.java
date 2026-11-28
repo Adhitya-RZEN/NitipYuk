@@ -669,7 +669,7 @@ public final class MarketplaceController implements AutoCloseable {
         };
     }
 
-    private void loadDetail(UUID orderId, long session, long request) {
+    private void loadDetail(UUID orderId, long session, long request, String successNotice) {
         if (!requireSession()) {
             return;
         }
@@ -684,6 +684,10 @@ public final class MarketplaceController implements AutoCloseable {
                 return;
             }
             selectedOrder = result;
+            if (successNotice != null) {
+                notice = successNotice;
+                noticeIsError = false;
+            }
             renderDetail();
         }));
     }
@@ -1117,8 +1121,8 @@ public final class MarketplaceController implements AutoCloseable {
                     pendingMutations.resolve(operation);
                     renderRecoveryBanner();
                     if (stillOnSubmittedScreen) {
-                        showNotice("Tindakan sebelumnya sudah tersimpan.", false);
-                        openDetail(status.result().orderId(), listOrigin);
+                        openDetail(status.result().orderId(), listOrigin,
+                                "Tindakan sebelumnya sudah tersimpan.");
                     } else {
                         showScreen(currentScreen);
                     }
@@ -1296,6 +1300,10 @@ public final class MarketplaceController implements AutoCloseable {
     }
 
     private void openDetail(UUID orderId, Screen from) {
+        openDetail(orderId, from, null);
+    }
+
+    private void openDetail(UUID orderId, Screen from, String successNotice) {
         if (from == Screen.DASHBOARD || from == Screen.EXPLORE || from == Screen.MY_ORDERS) {
             listOrigin = from;
         }
@@ -1308,7 +1316,7 @@ public final class MarketplaceController implements AutoCloseable {
         presentationChanged.accept(new Presentation(Screen.DETAIL.title, currentSection(), captureState()));
         screenBody.getChildren().clear();
         screenBody.getChildren().setAll(pageIntro("Memuat detail titipan…"));
-        loadDetail(orderId, sessionGeneration, requestGeneration);
+        loadDetail(orderId, sessionGeneration, requestGeneration, successNotice);
     }
 
     private void openHistory(OrderSummary order) {
