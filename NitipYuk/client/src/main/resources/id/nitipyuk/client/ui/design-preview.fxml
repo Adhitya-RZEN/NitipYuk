@@ -24,16 +24,11 @@
             <Label fx:id="sectionLabel" text="MENU UTAMA" styleClass="sidebar-section"/>
             <VBox fx:id="navigation" styleClass="navigation" spacing="4"/>
             <Region VBox.vgrow="ALWAYS"/>
-            <VBox fx:id="helpCard" styleClass="sidebar-help" spacing="7">
-                <HBox fx:id="helpHeader" styleClass="help-header" alignment="CENTER_LEFT" spacing="8"/>
-                <Label text="Titip mudah, bantu sesama." styleClass="help-copy" wrapText="true"/>
-            </VBox>
             <Separator styleClass="sidebar-divider"/>
             <HBox fx:id="accountRow" styleClass="account-row" alignment="CENTER_LEFT" spacing="10">
                 <Label fx:id="avatar" text="NA" styleClass="avatar"/>
                 <VBox fx:id="accountText" spacing="2">
                     <Label text="Nisa Adi" styleClass="account-name"/>
-                    <Label text="Pemesan" styleClass="account-role"/>
                 </VBox>
             </HBox>
         </VBox>
@@ -41,11 +36,8 @@
     <center>
         <BorderPane styleClass="main-frame">
             <top>
-                <HBox fx:id="toolbar" styleClass="toolbar" alignment="CENTER_LEFT" spacing="18">
-                    <VBox spacing="3">
-                        <Label fx:id="pageEyebrow" text="RUANG NITIPYUK" styleClass="page-eyebrow"/>
-                        <Label fx:id="pageTitle" text="Beranda" styleClass="page-title"/>
-                    </VBox>
+                <HBox fx:id="toolbar" styleClass="toolbar" alignment="CENTER_LEFT" spacing="14">
+                    <Label fx:id="pageTitle" text="Beranda" styleClass="page-title"/>
                     <Region HBox.hgrow="ALWAYS"/>
                     <TextField fx:id="searchField" promptText="Cari titipan atau tempat"
                                accessibleText="Cari titipan atau tempat" styleClass="search-field"/>

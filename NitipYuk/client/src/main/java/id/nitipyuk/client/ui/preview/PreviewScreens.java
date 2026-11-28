@@ -16,18 +16,21 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
-import javafx.scene.layout.TilePane;
 import javafx.scene.layout.VBox;
 
 /** Presentation-only screens for the isolated design preview entry point. */
 public final class PreviewScreens {
+    private static final double CARD_GAP = 16;
+    private static final double MIN_ORDER_CARD_WIDTH = 300;
+    private static final double MAX_ORDER_CARD_WIDTH = 520;
+
     private PreviewScreens() { }
 
-    public static Node home(Runnable onBrowse, Runnable onCreate) {
-        VBox page = new VBox(22);
-        page.getChildren().add(intro("Selamat pagi, Nisa", "Berikut ringkasan titipan yang sedang kamu kelola."));
-        FlowPane metrics = new FlowPane(12, 12);
-        metrics.setPrefWrapLength(960);
+    public static Node home(Runnable onBrowse, Consumer<String> openOrder, Runnable onCreate) {
+        VBox page = new VBox(20);
+        HBox metrics = new HBox(12);
+        metrics.setId("metric-grid");
+        metrics.setMaxWidth(Double.MAX_VALUE);
         metrics.getChildren().addAll(
                 metric("Titipan aktif", "1", "Yang sedang kamu minta", "metric-value-accent"),
                 metric("Sedang membantu", "1", "Titipan yang kamu ambil", "metric-value-blue"),
@@ -38,10 +41,9 @@ public final class PreviewScreens {
         HBox section = sectionHeading("Titipan di sekitar", "Temukan kebutuhan yang bisa kamu bantu.", onBrowse);
         page.getChildren().add(section);
 
-        FlowPane offers = new FlowPane(14, 14);
-        offers.setPrefWrapLength(920);
+        FlowPane offers = adaptiveCardGrid("home-offer-grid");
         for (PreviewOrder order : PreviewFixtures.availableOrders()) {
-            offers.getChildren().add(orderCard(order, onBrowse));
+            offers.getChildren().add(orderCard(order, () -> openOrder.accept(order.title())));
         }
         page.getChildren().add(offers);
 
@@ -61,26 +63,20 @@ public final class PreviewScreens {
 
     public static Node explore(String query, Consumer<String> openOrder) {
         VBox page = new VBox(20);
-        page.getChildren().add(intro("Jelajahi titipan", "Pilih kebutuhan di sekitar yang sesuai dengan waktumu."));
-        HBox resultRow = new HBox(8, text("Tersedia di Makassar", "section-title"),
-                text("·  " + PreviewFixtures.availableOrders().size() + " titipan", "body-secondary"));
-        resultRow.setAlignment(Pos.CENTER_LEFT);
-        page.getChildren().add(resultRow);
-
         String normalized = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
         List<PreviewOrder> orders = PreviewFixtures.availableOrders().stream()
                 .filter(order -> normalized.isBlank()
                         || (order.title() + " " + order.category() + " " + order.location())
                                 .toLowerCase(java.util.Locale.ROOT).contains(normalized))
                 .collect(Collectors.toList());
+        HBox resultRow = new HBox(8, text("Tersedia di sekitar kampus", "section-title"),
+                text("·  " + orders.size() + " titipan", "body-secondary"));
+        resultRow.setAlignment(Pos.CENTER_LEFT);
+        page.getChildren().add(resultRow);
         if (orders.isEmpty()) {
             page.getChildren().add(emptyState("Titipan belum ditemukan", "Coba kata kunci lain."));
         } else {
-            TilePane tiles = new TilePane(14, 14);
-            tiles.setPrefColumns(2);
-            tiles.setPrefTileWidth(390);
-            tiles.setTileAlignment(Pos.TOP_LEFT);
-            tiles.getStyleClass().add("offer-tiles");
+            FlowPane tiles = adaptiveCardGrid("offer-grid");
             for (PreviewOrder order : orders) {
                 tiles.getChildren().add(orderCard(order, () -> openOrder.accept(order.title())));
             }
@@ -91,9 +87,8 @@ public final class PreviewScreens {
 
     public static Node orders() {
         VBox page = new VBox(20);
-        page.getChildren().add(intro("Pesanan saya", "Pantau kebutuhanmu dan bantuan yang sedang berjalan."));
         page.getChildren().add(new HBox(8,
-                text("Sebagai pemesan", "section-title"),
+                text("Titipan yang saya minta", "section-title"),
                 text(PreviewFixtures.myRequests().size() + " aktif", "count-pill")));
         VBox list = new VBox(10);
         for (PreviewOrder order : PreviewFixtures.myRequests()) {
@@ -101,7 +96,7 @@ public final class PreviewScreens {
         }
         page.getChildren().add(list);
         page.getChildren().add(new HBox(8,
-                text("Sebagai runner", "section-title"),
+                text("Titipan yang saya bantu", "section-title"),
                 text(PreviewFixtures.myRuns().size() + " aktif", "count-pill")));
         VBox runs = new VBox(10);
         for (PreviewOrder order : PreviewFixtures.myRuns()) {
@@ -113,7 +108,6 @@ public final class PreviewScreens {
 
     public static Node create(Consumer<String> onSubmit) {
         VBox page = new VBox(20);
-        page.getChildren().add(intro("Buat titipan", "Ceritakan apa yang kamu butuhkan dan kapan harus dibeli."));
         VBox form = new VBox(18);
         form.getStyleClass().add("form-panel");
         form.getChildren().addAll(text("Detail kebutuhan", "section-title"),
@@ -144,9 +138,10 @@ public final class PreviewScreens {
     private static VBox metric(String title, String value, String supporting, String valueStyle) {
         VBox card = new VBox(9);
         card.getStyleClass().add("metric-card");
-        card.setMinWidth(190);
+        card.setMinWidth(180);
         card.setPrefWidth(260);
-        card.setMaxWidth(340);
+        card.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(card, Priority.ALWAYS);
         Label label = text(title, "metric-title");
         Label amount = text(value, "metric-value");
         amount.getStyleClass().add(valueStyle);
@@ -155,29 +150,60 @@ public final class PreviewScreens {
     }
 
     private static VBox orderCard(PreviewOrder order, Runnable onOpen) {
-        VBox card = new VBox(13);
+        VBox card = new VBox(12);
         card.getStyleClass().add("order-card");
-        card.setMinWidth(260);
+        card.setMinWidth(MIN_ORDER_CARD_WIDTH);
         card.setPrefWidth(420);
-        card.setMaxWidth(520);
+        card.setMaxWidth(MAX_ORDER_CARD_WIDTH);
         HBox meta = new HBox(8, text(order.category(), "category-pill"), grow(), text(order.deadline(), "deadline"));
         meta.setAlignment(Pos.CENTER_LEFT);
-        card.getChildren().addAll(meta, text(order.title(), "card-title"),
-                text(order.location() + "  ·  " + order.requester(), "body-secondary"));
+        Label locationText = text(order.location() + "  ·  " + order.requester(), "body-secondary");
+        locationText.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(locationText, Priority.ALWAYS);
+        HBox location = new HBox(7, new IconGlyph("pin", "#586379"), locationText);
+        location.getStyleClass().add("card-location");
+        location.setAlignment(Pos.CENTER_LEFT);
+        card.getChildren().addAll(meta, text(order.title(), "card-title"), location);
         HBox divider = new HBox();
         divider.getStyleClass().add("card-divider");
-        HBox priceLine = new HBox(20,
+        HBox priceLine = new HBox(12,
                 amountColumn("Anggaran", order.budget()),
                 amountColumn("Biaya jasa", order.fee()),
                 grow(),
-                new Button("Lihat", new IconGlyph("search", "#4D46D4")));
-        priceLine.getChildren().get(priceLine.getChildren().size() - 1).getStyleClass().add("button-quiet");
+                new Button("Detail", new IconGlyph("arrow-right", "#4D46D4")));
+        priceLine.getChildren().get(priceLine.getChildren().size() - 1).getStyleClass().add("button-outline");
         priceLine.setAlignment(Pos.CENTER_LEFT);
         card.getChildren().addAll(divider, priceLine);
         Button open = (Button) priceLine.getChildren().get(priceLine.getChildren().size() - 1);
         open.setOnAction(event -> onOpen.run());
-        open.setAccessibleText("Lihat " + order.title());
+        open.setAccessibleText("Lihat detail titipan: " + order.title());
         return card;
+    }
+
+    private static FlowPane adaptiveCardGrid(String id) {
+        FlowPane grid = new FlowPane(CARD_GAP, CARD_GAP);
+        grid.setId(id);
+        grid.setMaxWidth(Double.MAX_VALUE);
+        grid.getStyleClass().add("offer-grid");
+        grid.widthProperty().addListener((observable, previousWidth, currentWidth) -> resizeCards(grid));
+        return grid;
+    }
+
+    private static void resizeCards(FlowPane grid) {
+        Insets insets = grid.getInsets();
+        double availableWidth = Math.max(0, grid.getWidth() - insets.getLeft() - insets.getRight());
+        int columns = ResponsiveGridSizing.columnsFor(
+                availableWidth, MIN_ORDER_CARD_WIDTH, CARD_GAP, 3);
+        double cardWidth = ResponsiveGridSizing.cardWidth(
+                availableWidth, columns, CARD_GAP, MAX_ORDER_CARD_WIDTH);
+        double minimumWidth = Math.min(MIN_ORDER_CARD_WIDTH, cardWidth);
+        for (Node child : grid.getChildren()) {
+            if (child instanceof Region card) {
+                card.setMinWidth(minimumWidth);
+                card.setPrefWidth(cardWidth);
+                card.setMaxWidth(cardWidth);
+            }
+        }
     }
 
     private static VBox myOrderCard(PreviewOrder order) {
@@ -229,7 +255,7 @@ public final class PreviewScreens {
         Label label = text(value, "status-pill");
         if (value.equals("Sedang dibeli")) {
             label.getStyleClass().add("status-warning");
-        } else if (value.equals("Diterima runner")) {
+        } else if (value.equals("Diambil")) {
             label.getStyleClass().add("status-progress");
         } else {
             label.getStyleClass().add("status-open");
@@ -249,15 +275,11 @@ public final class PreviewScreens {
         VBox text = new VBox(4, PreviewScreens.text(title, "section-title"), PreviewScreens.text(subtitle, "body-secondary"));
         HBox heading = new HBox(text, grow());
         heading.setAlignment(Pos.CENTER_LEFT);
-        Button viewAll = new Button("Jelajahi", new IconGlyph("search", "#4D46D4"));
+        Button viewAll = new Button("Jelajahi", new IconGlyph("arrow-right", "#4D46D4"));
         viewAll.getStyleClass().add("button-quiet");
         viewAll.setOnAction(event -> onViewAll.run());
         heading.getChildren().add(viewAll);
         return heading;
-    }
-
-    private static VBox intro(String title, String subtitle) {
-        return new VBox(5, text(title, "page-intro-title"), text(subtitle, "body-secondary"));
     }
 
     private static Label text(String value, String style) {

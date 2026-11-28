@@ -23,23 +23,18 @@ public final class DesignPreviewController {
     @FXML private StackPane brandHolder;
     @FXML private Label sectionLabel;
     @FXML private VBox navigation;
-    @FXML private VBox helpCard;
-    @FXML private HBox helpHeader;
     @FXML private HBox accountRow;
     @FXML private VBox accountText;
     @FXML private Label avatar;
-    @FXML private Label pageEyebrow;
     @FXML private Label pageTitle;
     @FXML private TextField searchField;
     @FXML private Button createButton;
     @FXML private VBox pageContent;
-    @FXML private HBox statusBar;
 
     private final Map<String, Button> navButtons = new LinkedHashMap<>();
     private final Map<String, IconGlyph> navIcons = new LinkedHashMap<>();
     private final Map<String, Tooltip> navTooltips = new LinkedHashMap<>();
     private BrandSvgView primaryWordmark;
-    private BrandSvgView monochromeWordmark;
     private BrandSvgView appIcon;
     private String activeRoute = "Beranda";
     private boolean compactMode;
@@ -48,17 +43,10 @@ public final class DesignPreviewController {
     @FXML
     private void initialize() throws IOException {
         primaryWordmark = new BrandSvgView(BrandSvgView.PRIMARY_WORDMARK, 202, 60);
-        monochromeWordmark = new BrandSvgView(BrandSvgView.MONOCHROME_WORDMARK, 68, 20);
         appIcon = new BrandSvgView(BrandSvgView.APP_ICON, 44, 44);
         brandHolder.getChildren().setAll(primaryWordmark, appIcon);
         appIcon.setVisible(false);
         appIcon.setManaged(false);
-
-        BrandSvgView helpMark = new BrandSvgView(BrandSvgView.APP_ICON, 22, 22);
-        Label helpTitle = new Label("TitipYuk untuk semua");
-        helpTitle.getStyleClass().add("help-title");
-        helpHeader.getChildren().setAll(helpMark, helpTitle);
-        statusBar.getChildren().add(1, monochromeWordmark);
 
         createNavigation("Beranda", "home");
         createNavigation("Jelajahi", "search");
@@ -97,18 +85,17 @@ public final class DesignPreviewController {
             current.getStyleClass().add("active");
         }
         navIcons.forEach((name, icon) -> icon.setColor(name.equals(route) ? "#3C30BD" : "#586379"));
-        pageEyebrow.setText("RUANG NITIPYUK");
         pageTitle.setText(route);
         boolean exploring = "Jelajahi".equals(route);
-        boolean showSearch = exploring && root.getWidth() >= 980;
-        searchField.setManaged(showSearch);
-        searchField.setVisible(showSearch);
+        searchField.setManaged(exploring);
+        searchField.setVisible(exploring);
         createButton.setManaged(!"Buat titipan".equals(route));
         createButton.setVisible(!"Buat titipan".equals(route));
 
         if ("Beranda".equals(route)) {
             pageContent.getChildren().setAll(PreviewScreens.home(
-                    () -> showRoute("Jelajahi"), () -> showRoute("Buat titipan")));
+                    () -> showRoute("Jelajahi"), this::showOrderPreview,
+                    () -> showRoute("Buat titipan")));
         } else if (exploring) {
             pageContent.getChildren().setAll(PreviewScreens.explore(searchField.getText(), this::showOrderPreview));
         } else if ("Pesanan Saya".equals(route)) {
@@ -154,11 +141,9 @@ public final class DesignPreviewController {
             appIcon.setManaged(compact);
             sectionLabel.setVisible(!compact);
             sectionLabel.setManaged(!compact);
-            helpCard.setVisible(!compact);
-            helpCard.setManaged(!compact);
             accountText.setVisible(!compact);
             accountText.setManaged(!compact);
-            avatar.setAccessibleText(compact ? "Akun Nisa Adi" : "Foto profil Nisa Adi");
+            avatar.setAccessibleText("Akun Nisa Adi");
             for (Map.Entry<String, Button> entry : navButtons.entrySet()) {
                 Button button = entry.getValue();
                 button.setText(compact ? "" : entry.getKey());
@@ -167,7 +152,7 @@ public final class DesignPreviewController {
                 button.setAlignment(compact ? javafx.geometry.Pos.CENTER : javafx.geometry.Pos.CENTER_LEFT);
             }
         }
-        boolean showSearch = width >= 980 && "Jelajahi".equals(activeRoute);
+        boolean showSearch = "Jelajahi".equals(activeRoute);
         if (showSearch != searchField.isVisible()) {
             searchField.setVisible(showSearch);
             searchField.setManaged(showSearch);

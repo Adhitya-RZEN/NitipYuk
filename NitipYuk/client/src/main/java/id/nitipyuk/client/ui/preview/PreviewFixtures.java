@@ -16,15 +16,15 @@ record PreviewOrder(
 
 final class PreviewFixtures {
     static final List<PreviewOrder> ORDERS = List.of(
-            new PreviewOrder("Bahan masak untuk akhir pekan", "Bahan makanan", "Pasar Terong, Makassar",
-                    "Rani P.", null, "Rp125.000", "Rp8.000", "Hari ini, 16.30", "Tersedia"),
-            new PreviewOrder("Kopi bubuk dan gula aren", "Kebutuhan", "Toko Kopi Ujung, Makassar",
+            new PreviewOrder("Print materi kuliah", "Dokumen", "Percetakan dekat Gerbang Unhas",
+                    "Rani P.", null, "Rp24.000", "Rp5.000", "Hari ini, 16.30", "Tersedia"),
+            new PreviewOrder("Kopi dan gula aren", "Minuman", "Kantin Student Center Unhas",
                     "Fajar R.", null, "Rp82.000", "Rp7.000", "Hari ini, 18.00", "Tersedia"),
-            new PreviewOrder("Susu dan roti tawar", "Makanan", "Minimarket Karebosi",
-                    "Nisa A.", "Dina A.", "Rp58.000", "Rp6.000", "Besok, 09.00", "Diterima runner"),
-            new PreviewOrder("Buah untuk bekal keluarga", "Bahan makanan", "Pasar Pannampu",
+            new PreviewOrder("Susu dan roti tawar", "Bahan makanan", "Minimarket Perintis Kemerdekaan",
+                    "Nisa A.", "Dina A.", "Rp58.000", "Rp6.000", "Besok, 09.00", "Diambil"),
+            new PreviewOrder("Buah untuk bekal kuliah", "Buah", "Pasar Tamalanrea",
                     "Dina A.", "Nisa A.", "Rp95.000", "Rp8.000", "Besok, 10.00", "Sedang dibeli"),
-            new PreviewOrder("Bumbu dapur untuk masakan rumah", "Bahan makanan", "Pasar Pabaeng-baeng",
+            new PreviewOrder("Bumbu dapur untuk masak", "Bahan makanan", "Warung sekitar Kampus Tamalanrea",
                     "Bimo S.", null, "Rp73.000", "Rp7.000", "Besok, 11.00", "Tersedia"));
 
     static List<PreviewOrder> availableOrders() {
