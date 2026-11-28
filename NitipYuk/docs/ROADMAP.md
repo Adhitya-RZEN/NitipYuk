@@ -53,7 +53,7 @@ P2/P3 not authorized. P1 academic target does not supersede P0 stability. Gate G
 - [x] **PASS** — Verified duplicate concurrent registration, unauthorized/spoofed profile requests, invalid credentials, per-connection identity, session cleanup after disconnect, lost registration responses, authentication work limits, and stale client reply suppression through real TCP/SQLite tests. A native JavaFX run connected, registered the synthetic `kampus.uji` account, logged in, read and changed the profile, logged out, reconnected and required fresh authentication. SQLite contains one account with the updated display name; see the manual verification log and isolated DB below.
 - [x] **PASS** — Exercised native keyboard traversal and visible focus, loading indicators/disabled controls, local input validation, generic invalid-login feedback and connection failure. Inspected actual production JavaFX scene captures at Windows 125% output scale; no screenshot contains password text. Focused captures and the final connection-failure capture are listed below.
 - [x] **PASS** — Sol Medium read-only security review confirmed remediation of session admission/shutdown, pending registration recovery, numeric/private bind parsing and protocol error/documentation mismatches; final review found no blocker and confirmed module/preview boundaries. Improved the shutdown stress test to require admitted anchor and race peers and unconditional cleanup. Offline `clean verify` passed 77/77. The stress case remains schedule-dependent rather than a forced interleaving.
-- [ ] **IN PROGRESS** — Commit the verified WP-04 changes locally, recheck staged paths and repository health, then stop at G1. Do not push or begin WP-05.
+- [x] **PASS** — Committed the verified WP-04 source and evidence-backed design/protocol/testing updates locally as `ab952bc962af96530f787d2b5ace54228dc64b4f`. Staged-path review excluded evidence, SQLite files, generated outputs and restricted sources. Confirmed no app/server process or unstaged source change remained; no push or remote configuration change. Stop at G1; WP-05 remains TODO.
 
 ### WP-04 / M2 verification evidence
 
@@ -68,6 +68,12 @@ P2/P3 not authorized. P1 academic target does not supersede P0 stability. Gate G
 | Independent security review | Original findings were remediated; final read-only review found no blocker. The server shutdown case is stress coverage, not a forced interleaving. No new dependencies or module boundary violations. | Review by `wp04_security_review`; `TcpServerTest`; `docs/PROTOCOL.md` |
 
 Remaining WP-04 limits: hosted CI and multi-machine LAN were not run; only the available 125% display scale was verified (150% was unavailable); no usability study or deployment/security penetration test is claimed. The test registration remains only in the ignored local database `evidence/wp-04/manual.sqlite`. Password-work saturation returns `SERVER_BUSY`; the bounded 1,024-name login limiter may return `AUTH_RATE_LIMITED` when its table is full, as documented in `docs/PROTOCOL.md`.
+
+### Local WP-04 commit (not pushed)
+
+| Change | Commit |
+|---|---|
+| WP-04 authentication vertical slice and G1 evidence | `ab952bc962af96530f787d2b5ace54228dc64b4f` |
 
 ### WP-01–03 / M1 verification evidence
 
