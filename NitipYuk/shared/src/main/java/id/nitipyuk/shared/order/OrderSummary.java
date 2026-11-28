@@ -34,17 +34,32 @@ public record OrderSummary(
         requireText(title, "title");
         requireText(purchaseLocation, "purchaseLocation");
         Objects.requireNonNull(status, "status");
-        if (budgetMinor <= 0 || feeMinor < 0 || version < 1 || deadlineMs <= 0
+        if (requesterId.equals(runnerId) || budgetMinor <= 0 || feeMinor < 0 || version < 1 || deadlineMs <= 0
                 || createdAtMs < 0 || updatedAtMs < createdAtMs
                 || actualCostMinor != null && (actualCostMinor < 0 || actualCostMinor > budgetMinor)
                 || acceptedAtMs != null && acceptedAtMs < createdAtMs) {
             throw new IllegalArgumentException("Order summary contains invalid persisted values");
+        }
+        try {
+            Math.addExact(budgetMinor, feeMinor);
+        } catch (ArithmeticException exception) {
+            throw new IllegalArgumentException("Order estimate exceeds the supported integer range", exception);
         }
         if ((status == OrderStatus.OPEN || status == OrderStatus.EXPIRED) && runnerId != null
                 || (status == OrderStatus.ACCEPTED || status == OrderStatus.PURCHASING
                     || status == OrderStatus.DELIVERING || status == OrderStatus.DELIVERED
                     || status == OrderStatus.COMPLETED) && runnerId == null) {
             throw new IllegalArgumentException("Order summary has an inconsistent runner assignment");
+        }
+        if ((runnerId == null) != (runnerDisplayName == null)
+                || runnerDisplayName != null && runnerDisplayName.isBlank()
+                || (runnerId == null) != (acceptedAtMs == null)) {
+            throw new IllegalArgumentException("Order summary has an inconsistent assignment projection");
+        }
+        boolean costRequired = status == OrderStatus.DELIVERING || status == OrderStatus.DELIVERED
+                || status == OrderStatus.COMPLETED;
+        if (costRequired != (actualCostMinor != null)) {
+            throw new IllegalArgumentException("Order summary has an inconsistent actual cost");
         }
     }
 

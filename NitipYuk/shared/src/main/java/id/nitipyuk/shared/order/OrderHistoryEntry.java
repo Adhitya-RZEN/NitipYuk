@@ -11,7 +11,8 @@ public record OrderHistoryEntry(
         OrderStatus fromStatus,
         OrderStatus toStatus,
         String reason,
-        long occurredAtMs) {
+        long occurredAtMs,
+        long resultingVersion) {
 
     public OrderHistoryEntry {
         Objects.requireNonNull(id, "id");
@@ -23,8 +24,8 @@ public record OrderHistoryEntry(
         }
         Objects.requireNonNull(toStatus, "toStatus");
         Objects.requireNonNull(reason, "reason");
-        if (occurredAtMs < 0) {
-            throw new IllegalArgumentException("History timestamp must not precede the Unix epoch");
+        if (occurredAtMs < 0 || resultingVersion < 1) {
+            throw new IllegalArgumentException("History timestamp/version is invalid");
         }
     }
 }
