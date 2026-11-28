@@ -8,6 +8,8 @@ import id.nitipyuk.client.auth.SessionEpoch;
 import id.nitipyuk.client.network.TcpClientConfig;
 import id.nitipyuk.client.ui.IconGlyph;
 import id.nitipyuk.client.ui.brand.BrandSvgView;
+import id.nitipyuk.client.ui.marketplace.MarketplaceController;
+import id.nitipyuk.client.ui.marketplace.MarketplaceController.Presentation;
 import id.nitipyuk.shared.auth.UserProfile;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import java.io.IOException;
@@ -61,13 +63,15 @@ public final class AuthenticationController implements AutoCloseable {
     @FXML private PasswordField loginPassword, registerPassword;
     @FXML private TextField profileDisplayName;
     @FXML private Button connectButton, loginButton, registerButton, changeServerButton;
-    @FXML private Button homeNav, profileNav, logoutButton, saveProfileButton, refreshProfileButton;
-    @FXML private Label accountPageTitle, welcomeText, profileUsername, flowMessage, connectionStatus, activityText;
+    @FXML private Button homeNav, exploreNav, myOrdersNav, profileNav, logoutButton, saveProfileButton, refreshProfileButton;
+    @FXML private Label accountPageTitle, profileUsername, flowMessage, connectionStatus, activityText;
     @FXML private Region statusDot;
     @FXML private ProgressIndicator loadingIndicator;
     private final AuthenticationService service;
     private final SessionEpoch epoch = new SessionEpoch();
+    private MarketplaceController marketplace;
     private Connection connection;
+    private ServerEndpoint endpoint;
     private UserProfile profile;
     private Page page = Page.CONNECT;
     private Work pending;
@@ -90,7 +94,12 @@ public final class AuthenticationController implements AutoCloseable {
         BrandSvgView icon = new BrandSvgView(BrandSvgView.APP_ICON, 44, 44);
         sidebarBrand.getChildren().setAll(wordmark, icon);
 
+        marketplace = new MarketplaceController(this::marketplacePresentationChanged);
+        homePane.getChildren().setAll(marketplace.view());
+
         navigationIcon(homeNav, "Beranda", "home");
+        navigationIcon(exploreNav, "Jelajahi", "search");
+        navigationIcon(myOrdersNav, "Pesanan Saya", "orders");
         navigationIcon(profileNav, "Profil", "settings");
         navigationIcon(logoutButton, "Keluar", "arrow-right");
         accountShell.widthProperty().addListener((source, old, width) ->
@@ -101,6 +110,8 @@ public final class AuthenticationController implements AutoCloseable {
         registerPane.disableProperty().bind(loadingIndicator.visibleProperty());
         accountContent.disableProperty().bind(loadingIndicator.visibleProperty());
         homeNav.disableProperty().bind(loadingIndicator.visibleProperty());
+        exploreNav.disableProperty().bind(loadingIndicator.visibleProperty());
+        myOrdersNav.disableProperty().bind(loadingIndicator.visibleProperty());
         profileNav.disableProperty().bind(loadingIndicator.visibleProperty());
 
         for (TextField field : List.of(serverAddress, serverPort, loginUsername, loginPassword, registerDisplayName,
@@ -130,6 +141,9 @@ public final class AuthenticationController implements AutoCloseable {
     }
 
     String captureState() {
+        if (page == Page.HOME && marketplace != null) {
+            return "home-" + marketplace.captureState();
+        }
         String stage = page.name().toLowerCase(Locale.ROOT);
         return pending == null ? stage : stage + "-" + pending.name().toLowerCase(Locale.ROOT);
     }
@@ -155,6 +169,7 @@ public final class AuthenticationController implements AutoCloseable {
                 return;
             }
             connection = opened;
+            this.endpoint = endpoint;
             opened.termination().whenComplete((ignored, reason) -> Platform.runLater(() -> {
                 if (!closed && connection == opened) {
                     loseConnection();
@@ -261,6 +276,7 @@ public final class AuthenticationController implements AutoCloseable {
                     return;
                 }
                 finish();
+                marketplace.setSession(opened, canonical, endpoint);
                 setProfile(canonical);
                 show(Page.HOME);
                 focus(homeNav);
@@ -270,17 +286,47 @@ public final class AuthenticationController implements AutoCloseable {
 
     @FXML
     private void openHome() {
-        if (profile != null && pending == null && page != Page.HOME) {
+        if (profile != null && pending == null) {
             epoch.advance();
             clearMessage();
-            show(Page.HOME);
+            marketplace.showDashboard();
+            if (page != Page.HOME) {
+                show(Page.HOME);
+            }
             focus(homeNav);
+        }
+    }
+
+    @FXML
+    private void openExplore() {
+        if (profile != null && pending == null) {
+            epoch.advance();
+            clearMessage();
+            marketplace.showExplore();
+            if (page != Page.HOME) {
+                show(Page.HOME);
+            }
+            focus(exploreNav);
+        }
+    }
+
+    @FXML
+    private void openMyOrders() {
+        if (profile != null && pending == null) {
+            epoch.advance();
+            clearMessage();
+            marketplace.showMyOrders();
+            if (page != Page.HOME) {
+                show(Page.HOME);
+            }
+            focus(myOrdersNav);
         }
     }
 
     @FXML
     private void openProfile() {
         if (profile != null && pending == null) {
+            epoch.advance();
             show(Page.PROFILE);
             profileDisplayName.setText(profile.displayName());
             refreshProfile();
@@ -426,8 +472,11 @@ public final class AuthenticationController implements AutoCloseable {
         accountMessageSlot.getChildren().remove(messageBar);
         (account ? accountMessageSlot : guestMessageSlot).getChildren().add(messageBar);
         manage(messageBar.getParent(), messageBar.isVisible());
-        accountPageTitle.setText(next == Page.PROFILE ? "Profil" : "Beranda");
-        select(homeNav, next == Page.HOME);
+        accountPageTitle.setText(next == Page.PROFILE ? "Profil" : marketplace.currentTitle());
+        MarketplaceController.Section section = marketplace.currentSection();
+        select(homeNav, next == Page.HOME && section == MarketplaceController.Section.DASHBOARD);
+        select(exploreNav, next == Page.HOME && section == MarketplaceController.Section.EXPLORE);
+        select(myOrdersNav, next == Page.HOME && section == MarketplaceController.Section.MY_ORDERS);
         select(profileNav, next == Page.PROFILE);
         renderStatus();
         screenChanged.run();
@@ -448,14 +497,18 @@ public final class AuthenticationController implements AutoCloseable {
         profile = canonical;
         profileUsername.setText(canonical.username());
         profileDisplayName.setText(canonical.displayName());
-        welcomeText.setText("Selamat datang, " + canonical.displayName() + ".");
+        if (marketplace != null) {
+            marketplace.setProfile(canonical);
+        }
     }
 
     private void clearIdentity() {
         profile = null;
+        if (marketplace != null) {
+            marketplace.clearSession();
+        }
         profileUsername.setText("");
         profileDisplayName.clear();
-        welcomeText.setText("");
     }
 
     private void clearMessage() {
@@ -535,7 +588,7 @@ public final class AuthenticationController implements AutoCloseable {
         }
         manage(wordmark, !compact);
         manage(icon, compact);
-        for (Button nav : List.of(homeNav, profileNav, logoutButton)) {
+        for (Button nav : List.of(homeNav, exploreNav, myOrdersNav, profileNav, logoutButton)) {
             nav.setContentDisplay(compact ? ContentDisplay.GRAPHIC_ONLY : ContentDisplay.LEFT);
             nav.setAlignment(compact ? Pos.CENTER : Pos.CENTER_LEFT);
         }
@@ -581,7 +634,26 @@ public final class AuthenticationController implements AutoCloseable {
         loginPassword.clear();
         registerPassword.clear();
         clearIdentity();
+        if (marketplace != null) {
+            marketplace.close();
+        }
         service.close();
+    }
+
+    void setOwnerWindow(javafx.stage.Window owner) {
+        marketplace.setOwnerWindow(owner);
+    }
+
+    private void marketplacePresentationChanged(Presentation presentation) {
+        if (closed || profile == null || page != Page.HOME) {
+            return;
+        }
+        accountPageTitle.setText(presentation.title());
+        select(homeNav, presentation.selectedSection() == MarketplaceController.Section.DASHBOARD);
+        select(exploreNav, presentation.selectedSection() == MarketplaceController.Section.EXPLORE);
+        select(myOrdersNav, presentation.selectedSection() == MarketplaceController.Section.MY_ORDERS);
+        select(profileNav, false);
+        screenChanged.run();
     }
 
     private enum Page { CONNECT, LOGIN, REGISTER, HOME, PROFILE }

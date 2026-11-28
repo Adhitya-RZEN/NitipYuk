@@ -21,6 +21,7 @@ public final class AuthenticationApplication extends Application {
         FXMLLoader loader = new FXMLLoader(AuthenticationApplication.class.getResource("authentication.fxml"));
         Scene scene = new Scene(loader.load());
         controller = loader.getController();
+        controller.setOwnerWindow(stage);
         scene.getStylesheets().add(AuthenticationApplication.class
                 .getResource("/id/nitipyuk/client/ui/design-preview.css").toExternalForm());
         scene.getStylesheets().add(AuthenticationApplication.class

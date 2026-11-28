@@ -16,6 +16,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 
 /** Stores safe operation results in the same SQLite transaction as the SQL mutation. */
 public final class IdempotencyStore {
@@ -42,6 +44,30 @@ public final class IdempotencyStore {
         Objects.requireNonNull(identity, "identity");
         Objects.requireNonNull(sqlEffect, "sqlEffect");
         return writes.write(connection -> executeInTransaction(connection, identity, sqlEffect));
+    }
+
+    /**
+     * Returns one actor-scoped stored result, if present. A missing row is only a point-in-time
+     * observation and does not prove that a concurrent operation will not commit later.
+     */
+    public Optional<byte[]> find(UUID actorId, UUID operationId) throws SQLException {
+        Objects.requireNonNull(actorId, "actorId");
+        Objects.requireNonNull(operationId, "operationId");
+        try (Connection connection = writes.database().openConnection();
+                PreparedStatement statement = connection.prepareStatement("""
+                        SELECT response_json FROM processed_operations WHERE actor_id = ? AND operation_id = ?
+                        """)) {
+            statement.setString(1, actorId.toString());
+            statement.setString(2, operationId.toString());
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    return Optional.empty();
+                }
+                byte[] storedResult = result.getBytes(1);
+                validateJsonObject(storedResult);
+                return Optional.of(storedResult.clone());
+            }
+        }
     }
 
     private IdempotencyResult executeInTransaction(

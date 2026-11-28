@@ -115,8 +115,12 @@
                     <VBox fx:id="sidebar" prefWidth="240" minWidth="240" maxWidth="240" styleClass="sidebar">
                         <StackPane fx:id="sidebarBrand" styleClass="brand-holder"/>
                         <Separator styleClass="sidebar-divider"/>
-                        <VBox spacing="4" styleClass="auth-navigation">
+                        <VBox fx:id="workspaceNav" spacing="4" styleClass="auth-navigation">
                             <Button fx:id="homeNav" text="Beranda" onAction="#openHome"
+                                    maxWidth="Infinity" styleClass="nav-item"/>
+                            <Button fx:id="exploreNav" text="Jelajahi" onAction="#openExplore"
+                                    maxWidth="Infinity" styleClass="nav-item"/>
+                            <Button fx:id="myOrdersNav" text="Pesanan Saya" onAction="#openMyOrders"
                                     maxWidth="Infinity" styleClass="nav-item"/>
                             <Button fx:id="profileNav" text="Profil" onAction="#openProfile"
                                     maxWidth="Infinity" styleClass="nav-item"/>
@@ -140,12 +144,7 @@
                                 <content>
                                     <VBox fx:id="accountContent" spacing="14" styleClass="page-content">
                                         <VBox fx:id="accountMessageSlot" maxWidth="600"/>
-                                        <VBox fx:id="homePane" maxWidth="720" spacing="14" styleClass="auth-card">
-                                            <Label fx:id="welcomeText" wrapText="true" styleClass="section-title"/>
-                                            <Label text="Lihat atau perbarui nama tampilan dan informasi akunmu."
-                                                   wrapText="true" styleClass="body-secondary"/>
-                                            <Button text="Buka profil" onAction="#openProfile" styleClass="button-outline"/>
-                                        </VBox>
+                                        <VBox fx:id="homePane" maxWidth="Infinity" spacing="14"/>
                                         <VBox fx:id="profilePane" maxWidth="600" spacing="16"
                                               managed="false" visible="false" styleClass="auth-card">
                                             <Label text="Informasi akun" styleClass="section-title"/>

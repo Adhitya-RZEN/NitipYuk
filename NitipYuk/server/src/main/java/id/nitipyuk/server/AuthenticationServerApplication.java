@@ -1,14 +1,18 @@
 package id.nitipyuk.server;
 
 import id.nitipyuk.server.auth.AuthenticationRequestHandler;
+import id.nitipyuk.server.network.ApplicationRequestHandler;
 import id.nitipyuk.server.network.TcpServer;
 import id.nitipyuk.server.network.TcpServerConfig;
+import id.nitipyuk.server.order.OrderExpiryWorker;
+import id.nitipyuk.server.order.OrderRequestHandler;
+import id.nitipyuk.server.order.OrderService;
 import id.nitipyuk.server.persistence.SqliteDatabase;
+import id.nitipyuk.server.persistence.IdempotencyStore;
 import id.nitipyuk.server.persistence.UserAccountRepository;
 import id.nitipyuk.server.persistence.WriteCoordinator;
 import id.nitipyuk.server.security.PasswordHasher;
 import id.nitipyuk.server.security.SessionRegistry;
-import id.nitipyuk.shared.auth.AuthActions;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Files;
@@ -35,7 +39,8 @@ public final class AuthenticationServerApplication {
         }
 
         SqliteDatabase database = new SqliteDatabase(databasePath);
-        UserAccountRepository accounts = new UserAccountRepository(database, new WriteCoordinator(database));
+        WriteCoordinator writes = new WriteCoordinator(database);
+        UserAccountRepository accounts = new UserAccountRepository(database, writes);
         TcpServerConfig defaults = TcpServerConfig.defaults();
         TcpServerConfig config = new TcpServerConfig(options.bindAddress(), options.port(),
                 defaults.maxSessions(), defaults.idleReadTimeout(), defaults.maxFrameDuration(),
@@ -44,11 +49,17 @@ public final class AuthenticationServerApplication {
                 Duration.ofHours(12), config.maxSessions(), Clock.systemUTC());
         AuthenticationRequestHandler handler = new AuthenticationRequestHandler(
                 accounts, new PasswordHasher(), sessions);
-        TcpServer server = new TcpServer(config, AuthActions.ALL, handler);
+        OrderService orders = new OrderService(database, writes, new IdempotencyStore(writes));
+        OrderExpiryWorker expiryWorker = new OrderExpiryWorker(orders);
+        ApplicationRequestHandler applicationHandler = new ApplicationRequestHandler(
+                handler, new OrderRequestHandler(orders, sessions));
+        TcpServer server = new TcpServer(config, ApplicationRequestHandler.ALL_ACTIONS, applicationHandler);
         server.start();
+        expiryWorker.start();
 
         CountDownLatch shutdown = new CountDownLatch(1);
         Thread shutdownHook = new Thread(() -> {
+            expiryWorker.close();
             server.close();
             shutdown.countDown();
         }, "nitipyuk-auth-shutdown");
@@ -59,6 +70,7 @@ public final class AuthenticationServerApplication {
             shutdown.await();
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
+            expiryWorker.close();
             server.close();
         }
     }

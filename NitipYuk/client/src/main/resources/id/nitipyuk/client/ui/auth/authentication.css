@@ -58,6 +58,72 @@
     -fx-padding: 6 0 0 0;
 }
 
+.market-workspace {
+    -fx-spacing: 18px;
+}
+
+.market-recovery-banner {
+    -fx-padding: 12px 14px;
+    -fx-background-color: #FFF3DB;
+    -fx-background-radius: 8px;
+    -fx-border-color: #E7C879;
+    -fx-border-radius: 8px;
+    -fx-alignment: center-left;
+}
+
+.market-activity {
+    -fx-padding: 2px 0 0 0;
+    -fx-min-height: 20px;
+}
+
+.market-detail-card {
+    -fx-spacing: 14px;
+    -fx-padding: 22px;
+    -fx-background-color: #FFFFFF;
+    -fx-background-radius: 12px;
+    -fx-border-color: -color-border;
+    -fx-border-radius: 12px;
+}
+
+.market-estimate {
+    -fx-font-size: 15px;
+    -fx-font-weight: 700;
+    -fx-text-fill: #3C30BD;
+}
+
+.market-message {
+    -fx-padding: 11px 14px;
+    -fx-background-color: #EFEFFF;
+    -fx-background-radius: 8px;
+    -fx-text-fill: #3C30BD;
+    -fx-font-size: 13px;
+}
+
+.market-message:error {
+    -fx-background-color: #FEF3F2;
+    -fx-text-fill: #9A241B;
+}
+
+.status-completed {
+    -fx-background-color: #E4F5EB;
+    -fx-text-fill: #157347;
+}
+
+.status-cancelled {
+    -fx-background-color: #FDEBEC;
+    -fx-text-fill: #B42332;
+}
+
+.status-expired {
+    -fx-background-color: #F1F2F5;
+    -fx-text-fill: #586379;
+}
+
+.body-primary {
+    -fx-font-size: 14px;
+    -fx-text-fill: #172036;
+}
+
 .auth-message {
     -fx-padding: 11 14;
     -fx-background-color: #EFEFFF;

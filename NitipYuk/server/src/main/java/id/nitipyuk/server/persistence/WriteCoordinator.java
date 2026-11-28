@@ -38,6 +38,10 @@ public final class WriteCoordinator {
         }
     }
 
+    SqliteDatabase database() {
+        return database;
+    }
+
     private static void rollback(Connection connection, Throwable originalFailure) {
         try {
             connection.rollback();

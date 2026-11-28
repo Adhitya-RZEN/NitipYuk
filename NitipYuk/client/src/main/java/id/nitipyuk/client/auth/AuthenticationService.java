@@ -9,6 +9,7 @@ import id.nitipyuk.shared.auth.UserProfile;
 import id.nitipyuk.shared.protocol.ProtocolEnvelope;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import java.io.IOException;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -130,6 +131,20 @@ public final class AuthenticationService implements AutoCloseable {
                 }
                 return null;
             });
+        }
+
+        /** Sends a typed-order service JSON request on this session's bounded network worker. */
+        public CompletableFuture<JsonObject> requestJson(String action, JsonObject payload) {
+            return requestJson(action, null, payload);
+        }
+
+        /** Sends a mutation with its caller-retained idempotency key on the same bounded worker. */
+        public CompletableFuture<JsonObject> requestJson(String action, String operationId, JsonObject payload) {
+            Objects.requireNonNull(action, "action");
+            Objects.requireNonNull(payload, "payload");
+            return submit(() -> transport.request(action, operationId, payload.deepCopy()))
+                    .thenCompose(response -> response)
+                    .thenApply(AuthenticationService::checkedPayload);
         }
 
         public CompletableFuture<Void> termination() {

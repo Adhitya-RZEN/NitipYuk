@@ -78,7 +78,18 @@ final class SchemaMigrator {
             "CREATE INDEX orders_status_deadline_idx ON orders(status, deadline_ms)",
             "CREATE INDEX orders_requester_created_idx ON orders(requester_id, created_at_ms DESC)",
             "CREATE INDEX orders_runner_created_idx ON orders(runner_id, created_at_ms DESC)",
-            "CREATE INDEX status_history_order_time_idx ON order_status_history(order_id, occurred_at_ms, id)")));
+            "CREATE INDEX status_history_order_time_idx ON order_status_history(order_id, occurred_at_ms, id)")),
+            new Migration(2, List.of(
+                    "ALTER TABLE order_status_history ADD COLUMN resulting_version INTEGER NOT NULL DEFAULT 1 CHECK(resulting_version >= 1)",
+                    """
+                    UPDATE order_status_history AS history SET resulting_version = (
+                        SELECT COUNT(*) FROM order_status_history AS prior
+                        WHERE prior.order_id = history.order_id
+                          AND (prior.occurred_at_ms < history.occurred_at_ms
+                               OR (prior.occurred_at_ms = history.occurred_at_ms AND prior.id <= history.id))
+                    )
+                    """,
+                    "CREATE UNIQUE INDEX status_history_order_version_idx ON order_status_history(order_id, resulting_version)")));
 
     private SchemaMigrator() {
     }
