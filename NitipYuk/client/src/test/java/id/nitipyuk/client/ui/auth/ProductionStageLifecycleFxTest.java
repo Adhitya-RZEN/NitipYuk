@@ -150,11 +150,11 @@ class ProductionStageLifecycleFxTest {
             clickById(requester.stage(), "#myOrdersNav");
             await(() -> visibleButton(requester.stage(), "Detail") != null,
                     Duration.ofSeconds(10), requester.stage());
-            assertTrue(fx(() -> {
+            await(() -> fx(() -> {
                 Node card = lookup(requester.stage(), ".order-card");
                 return card != null && card.getBoundsInParent().getWidth() >= 650
                         && card.getBoundsInParent().getWidth() <= 740;
-            }), "a single My Orders result should use a fluid, readable card width without stretching across the page");
+            }), Duration.ofSeconds(5), requester.stage());
             captureNamed(requester, "my-orders-wide.png");
             clickText(requester.stage(), "Detail");
             await(() -> visibleButton(requester.stage(), "Konfirmasi sudah diterima") != null

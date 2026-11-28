@@ -273,6 +273,7 @@ class MarketplaceDelayedResponseFxTest {
             awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Mulai pembelian") != null,
                     Duration.ofSeconds(5));
             peer.conflictNextTransition.set(true);
+            peer.failNextOrderDetail.set(true);
             fx(() -> {
                 button(stageRef.get().getScene().getRoot(), "Mulai pembelian").fire();
                 return null;
@@ -280,17 +281,57 @@ class MarketplaceDelayedResponseFxTest {
             assertTrue(peer.conflictRefreshRead.await(3, TimeUnit.SECONDS),
                     "the UI should fetch the canonical order after VERSION_CONFLICT");
             awaitFx(() -> "Detail Titipan".equals(controllerRef.get().currentTitle())
-                            && containsText(stageRef.get().getScene().getRoot(), "Titipan versi terbaru dari server")
                             && containsText(stageRef.get().getScene().getRoot(),
-                                    "Titipan berubah. Muat ulang sebelum melanjutkan."),
+                                    "Titipan berubah. Muat ulang sebelum melanjutkan.")
+                            && containsText(stageRef.get().getScene().getRoot(), "Server sedang sibuk.")
+                            && button(stageRef.get().getScene().getRoot(), "Muat ulang dari server") != null,
                     Duration.ofSeconds(5));
             fx(() -> {
                 assertEquals("ACCEPTED", peer.orderStatus);
                 assertEquals(5, peer.orderVersion.get());
                 scrollRef.get().setVvalue(0.0);
-                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-06-version-conflict-refresh.png"));
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-06-version-conflict-refresh-failure.png"));
+                button(stageRef.get().getScene().getRoot(), "Muat ulang dari server").fire();
+                return null;
+            });
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(), "Titipan versi terbaru dari server")
+                            && containsText(stageRef.get().getScene().getRoot(),
+                                    "Titipan berubah. Data terbaru sudah dimuat. Periksa informasi sebelum melanjutkan.")
+                            && !containsText(stageRef.get().getScene().getRoot(), "Server sedang sibuk.")
+                            && button(stageRef.get().getScene().getRoot(), "Muat ulang dari server") == null
+                            && button(stageRef.get().getScene().getRoot(), "Mulai pembelian") != null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-07-version-conflict-refresh.png"));
                 scrollRef.get().setVvalue(1.0);
-                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-07-version-conflict-notice.png"));
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-08-version-conflict-notice.png"));
+                return null;
+            });
+
+            fx(() -> {
+                controllerRef.get().showMyOrders();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Detail") != null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Detail").fire();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Mulai pembelian") != null,
+                    Duration.ofSeconds(5));
+            peer.conflictNextTransition.set(true);
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Mulai pembelian").fire();
+                return null;
+            });
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(),
+                            "Titipan berubah. Data terbaru sudah dimuat. Periksa informasi sebelum melanjutkan.")
+                            && button(stageRef.get().getScene().getRoot(), "Muat ulang dari server") == null
+                            && button(stageRef.get().getScene().getRoot(), "Mulai pembelian") != null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-version-conflict-direct-refresh.png"));
                 return null;
             });
 
@@ -305,7 +346,7 @@ class MarketplaceDelayedResponseFxTest {
                             && button(stageRef.get().getScene().getRoot(), "Coba muat ulang") != null,
                     Duration.ofSeconds(5));
             fx(() -> {
-                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-08-confirmed-action-detail-read-failure.png"));
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-09-confirmed-action-detail-read-failure.png"));
                 button(stageRef.get().getScene().getRoot(), "Coba muat ulang").fire();
                 return null;
             });
@@ -314,7 +355,40 @@ class MarketplaceDelayedResponseFxTest {
                             && !containsText(stageRef.get().getScene().getRoot(), "Server sedang sibuk."),
                     Duration.ofSeconds(5));
             fx(() -> {
-                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-09-confirmed-action-detail-retry-recovered.png"));
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-10-confirmed-action-detail-retry-recovered.png"));
+                return null;
+            });
+
+            peer.orderStatus = "ACCEPTED";
+            peer.orderVersion.set(8);
+            fx(() -> {
+                controllerRef.get().showMyOrders();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Detail") != null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Detail").fire();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Mulai pembelian") != null,
+                    Duration.ofSeconds(5));
+            peer.conflictNextTransition.set(true);
+            peer.notFoundNextOrderDetail.set(true);
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Mulai pembelian").fire();
+                return null;
+            });
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(),
+                            "Titipan tidak tersedia atau kamu tidak memiliki akses.")
+                            && containsText(stageRef.get().getScene().getRoot(), "Detail belum tersedia")
+                            && !containsText(stageRef.get().getScene().getRoot(),
+                                    "Titipan berubah. Muat ulang sebelum melanjutkan.")
+                            && button(stageRef.get().getScene().getRoot(), "Muat ulang dari server") == null
+                            && button(stageRef.get().getScene().getRoot(), "Coba muat ulang") == null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-11-conflict-order-no-longer-available.png"));
                 return null;
             });
         } finally {
@@ -438,6 +512,7 @@ class MarketplaceDelayedResponseFxTest {
         private final AtomicReference<String> operationId = new AtomicReference<>();
         private final AtomicBoolean holdNextOrderDetail = new AtomicBoolean();
         private final AtomicBoolean failNextOrderDetail = new AtomicBoolean();
+        private final AtomicBoolean notFoundNextOrderDetail = new AtomicBoolean();
         private final AtomicBoolean delayedOrderDetailReply = new AtomicBoolean();
         private final AtomicBoolean orderDetailReleaseDeadlineExceeded = new AtomicBoolean();
         private final AtomicBoolean conflictNextTransition = new AtomicBoolean();
@@ -495,9 +570,21 @@ class MarketplaceDelayedResponseFxTest {
                             }
                             if ("ORDER_GET".equals(request.action())
                                     && failNextOrderDetail.compareAndSet(true, false)) {
+                                if (expectConflictRefresh.compareAndSet(true, false)) {
+                                    conflictRefreshRead.countDown();
+                                }
                                 ProtocolEnvelope unavailable = ProtocolEnvelope.failure(request.requestId(),
                                         request.action(), new ProtocolError(ProtocolErrorCode.SERVER_BUSY,
                                                 "Synthetic temporary read failure"));
+                                FrameCodec.write(new WireFrame(FrameType.JSON, unavailable.toJsonBytes()),
+                                        socket.getOutputStream());
+                                continue;
+                            }
+                            if ("ORDER_GET".equals(request.action())
+                                    && notFoundNextOrderDetail.compareAndSet(true, false)) {
+                                ProtocolEnvelope unavailable = ProtocolEnvelope.failure(request.requestId(),
+                                        request.action(), new ProtocolError(ProtocolErrorCode.NOT_FOUND,
+                                                "Synthetic no-longer-visible order"));
                                 FrameCodec.write(new WireFrame(FrameType.JSON, unavailable.toJsonBytes()),
                                         socket.getOutputStream());
                                 continue;

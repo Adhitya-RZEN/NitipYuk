@@ -68,6 +68,9 @@ public final class MarketplaceController implements AutoCloseable {
     private static final int PAGE_SIZE = 10;
     private static final DateTimeFormatter LOCAL_DATE_TIME = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"));
     private static final NumberFormat RUPIAH = NumberFormat.getIntegerInstance(Locale.forLanguageTag("id-ID"));
+    private static final String VERSION_CONFLICT_NOTICE = "Titipan berubah. Muat ulang sebelum melanjutkan.";
+    private static final String VERSION_CONFLICT_REFRESHED_NOTICE =
+            "Titipan berubah. Data terbaru sudah dimuat. Periksa informasi sebelum melanjutkan.";
 
     private final VBox view = new VBox(16);
     private final FlowPane recoveryBanner = new FlowPane(10, 10);
@@ -86,7 +89,8 @@ public final class MarketplaceController implements AutoCloseable {
     private final PendingMutationRegistry pendingMutations = new PendingMutationRegistry();
     private OrderSummary selectedOrder;
     private UUID detailRequestId;
-    private String detailSuccessNotice;
+    private String detailNoticeToRestore;
+    private boolean detailNoticeToRestoreIsError;
     private Screen currentScreen = Screen.DASHBOARD;
     private Screen returnScreen = Screen.EXPLORE;
     private Screen listOrigin = Screen.EXPLORE;
@@ -99,7 +103,7 @@ public final class MarketplaceController implements AutoCloseable {
     private boolean busy;
     private boolean operationRequestInFlight;
     private boolean canonicalRefreshRequired;
-    private boolean detailSuccessReadPending;
+    private boolean detailReadRetryPending;
     private String notice;
     private boolean noticeIsError;
     private FormDraft draft;
@@ -155,8 +159,9 @@ public final class MarketplaceController implements AutoCloseable {
         orders = null;
         selectedOrder = null;
         detailRequestId = null;
-        detailSuccessNotice = null;
-        detailSuccessReadPending = false;
+        detailNoticeToRestore = null;
+        detailNoticeToRestoreIsError = false;
+        detailReadRetryPending = false;
         busy = false;
         screenBody.getChildren().clear();
         setActivity(null);
@@ -240,8 +245,9 @@ public final class MarketplaceController implements AutoCloseable {
         }
         if (screen != Screen.DETAIL) {
             detailRequestId = null;
-            detailSuccessNotice = null;
-            detailSuccessReadPending = false;
+            detailNoticeToRestore = null;
+            detailNoticeToRestoreIsError = false;
+            detailReadRetryPending = false;
         }
         currentScreen = screen;
         if (screen == Screen.DASHBOARD) {
@@ -980,13 +986,12 @@ public final class MarketplaceController implements AutoCloseable {
             }
             detailRequestId = null;
             selectedOrder = result;
-            if (detailSuccessReadPending && detailSuccessNotice != null) {
-                notice = detailSuccessNotice;
-                noticeIsError = false;
-                detailSuccessReadPending = false;
+            if (detailReadRetryPending) {
+                restoreDetailNoticeAfterRead();
             } else if (successNotice != null) {
                 notice = successNotice;
                 noticeIsError = false;
+                clearDetailNoticeRestore();
             }
             renderDetail();
         }));
@@ -1577,11 +1582,12 @@ public final class MarketplaceController implements AutoCloseable {
                         draft.stale = true;
                     }
                     selectedOrder = result;
-                    if (refreshScreen == Screen.DETAIL && detailSuccessReadPending
-                            && detailSuccessNotice != null) {
-                        notice = detailSuccessNotice;
-                        noticeIsError = false;
-                        detailSuccessReadPending = false;
+                    if (refreshScreen == Screen.DETAIL) {
+                        if (detailReadRetryPending) {
+                            restoreDetailNoticeAfterRead();
+                        } else {
+                            markConflictNoticeRefreshed();
+                        }
                     }
                     if (currentScreen == Screen.EDIT) {
                         renderForm(true);
@@ -1591,7 +1597,13 @@ public final class MarketplaceController implements AutoCloseable {
                 } else {
                     ProtocolErrorCode code = errorCode(failure);
                     if (code == ProtocolErrorCode.NOT_FOUND || code == ProtocolErrorCode.FORBIDDEN) {
+                        boolean conflictNoticeDiscarded = refreshScreen == Screen.DETAIL
+                                && discardConflictNoticeForUnavailableDetail();
+                        if (refreshScreen == Screen.DETAIL && !conflictNoticeDiscarded) {
+                            beginDetailReadRecovery();
+                        }
                         selectedOrder = null;
+                        detailRequestId = null;
                         if (draft != null && draft.edit && draft.orderId.equals(refreshedOrderId)) {
                             draft = null;
                         }
@@ -1599,8 +1611,8 @@ public final class MarketplaceController implements AutoCloseable {
                         currentScreen = Screen.DETAIL;
                         notice = "Titipan tidak tersedia atau kamu tidak memiliki akses.";
                         noticeIsError = true;
-                        if (refreshScreen == Screen.DETAIL) {
-                            retainConfirmedDetailNoticeOnReadFailure();
+                        if (refreshScreen == Screen.DETAIL && !conflictNoticeDiscarded) {
+                            combineDetailReadFailureNotice();
                         }
                         presentationChanged.accept(new Presentation(
                                 Screen.DETAIL.title, currentSection(), captureState()));
@@ -1610,10 +1622,8 @@ public final class MarketplaceController implements AutoCloseable {
                             notice = messageFor(code);
                             noticeIsError = true;
                             renderForm(true);
-                        } else if (detailSuccessNotice != null) {
-                            showDetailReadFailure(failure);
                         } else {
-                            showNotice(messageFor(code), true);
+                            showDetailReadFailure(failure);
                         }
                     }
                 }
@@ -1644,8 +1654,9 @@ public final class MarketplaceController implements AutoCloseable {
         returnScreen = from == Screen.DETAIL ? listOrigin : from;
         selectedOrder = null;
         detailRequestId = orderId;
-        detailSuccessNotice = successNotice;
-        detailSuccessReadPending = false;
+        detailNoticeToRestore = successNotice;
+        detailNoticeToRestoreIsError = false;
+        detailReadRetryPending = false;
         canonicalRefreshRequired = false;
         currentScreen = Screen.DETAIL;
         requestGeneration++;
@@ -1723,20 +1734,59 @@ public final class MarketplaceController implements AutoCloseable {
     }
 
     private void showDetailReadFailure(Throwable failure) {
+        beginDetailReadRecovery();
         showReadFailure(failure);
-        retainConfirmedDetailNoticeOnReadFailure();
-        if (detailSuccessNotice != null) {
-            renderDetail();
+        combineDetailReadFailureNotice();
+        renderDetail();
+    }
+
+    private void beginDetailReadRecovery() {
+        if (!detailReadRetryPending && detailNoticeToRestore == null) {
+            detailNoticeToRestore = notice;
+            detailNoticeToRestoreIsError = noticeIsError;
+        }
+        detailReadRetryPending = true;
+    }
+
+    private boolean discardConflictNoticeForUnavailableDetail() {
+        if (isConflictNotice(notice) || isConflictNotice(detailNoticeToRestore)) {
+            clearDetailNoticeRestore();
+            detailReadRetryPending = false;
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isConflictNotice(String message) {
+        return message != null && (message.startsWith(VERSION_CONFLICT_NOTICE)
+                || message.startsWith(VERSION_CONFLICT_REFRESHED_NOTICE));
+    }
+
+    private void combineDetailReadFailureNotice() {
+        if (detailNoticeToRestore != null && !detailNoticeToRestore.isBlank()
+                && notice != null && !notice.isBlank()) {
+            notice = detailNoticeToRestore + " " + notice;
+            noticeIsError = true;
         }
     }
 
-    private void retainConfirmedDetailNoticeOnReadFailure() {
-        if (detailSuccessNotice == null || notice == null || notice.isBlank()) {
-            return;
+    private void restoreDetailNoticeAfterRead() {
+        notice = detailNoticeToRestore;
+        noticeIsError = detailNoticeToRestoreIsError;
+        detailReadRetryPending = false;
+        clearDetailNoticeRestore();
+        markConflictNoticeRefreshed();
+    }
+
+    private void markConflictNoticeRefreshed() {
+        if (VERSION_CONFLICT_NOTICE.equals(notice)) {
+            notice = VERSION_CONFLICT_REFRESHED_NOTICE;
         }
-        notice = detailSuccessNotice + " " + notice;
-        noticeIsError = true;
-        detailSuccessReadPending = true;
+    }
+
+    private void clearDetailNoticeRestore() {
+        detailNoticeToRestore = null;
+        detailNoticeToRestoreIsError = false;
     }
 
     private void showNotice(String text, boolean error) {
@@ -1777,7 +1827,7 @@ public final class MarketplaceController implements AutoCloseable {
                 if (selectedOrder != null) {
                     refreshCurrentOrder();
                 } else if (detailRequestId != null) {
-                    openDetail(detailRequestId, listOrigin, detailSuccessNotice);
+                    openDetail(detailRequestId, listOrigin, detailNoticeToRestore);
                 } else {
                     showMyOrders();
                 }
@@ -2280,7 +2330,7 @@ public final class MarketplaceController implements AutoCloseable {
             return "Tidak dapat memuat data. Periksa koneksi lalu coba lagi.";
         }
         return switch (code) {
-            case VERSION_CONFLICT -> "Titipan berubah. Muat ulang sebelum melanjutkan.";
+            case VERSION_CONFLICT -> VERSION_CONFLICT_NOTICE;
             case ORDER_NOT_AVAILABLE -> "Titipan sudah diambil atau tidak lagi tersedia.";
             case INVALID_TRANSITION -> "Tindakan ini tidak sesuai dengan tahap titipan.";
             case BUDGET_EXCEEDED -> "Biaya pembelian melebihi anggaran titipan.";
