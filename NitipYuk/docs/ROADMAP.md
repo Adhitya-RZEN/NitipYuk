@@ -75,6 +75,7 @@ Remaining M1 limits and risks: hosted CI was not run; only the available 125% di
 | WP-01 networking foundation | `b33939319d261b750f8d0a0bf078ebbb360169a1` |
 | WP-02 persistence/security foundation | `126d29a9baad3165c04d17e2bc24fd3269941a50` |
 | WP-03 JavaFX design foundation | `54a0e1e8e65145ef60f94b5ba99f8ba185fab00e` |
+| WP-03 bounded M1 visual refinement | `d0da2a91a515224f7f925e2c5cc24f800ccad55d` |
 
 ### WP-00 verification evidence
 
