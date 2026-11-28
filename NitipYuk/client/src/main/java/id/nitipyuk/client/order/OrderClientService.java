@@ -76,6 +76,47 @@ public final class OrderClientService {
         return new PendingOrderMutation(actorId, serverEndpoint, action, UUID.randomUUID(), payload);
     }
 
+    public PendingOrderMutation newTransition(UUID orderId, long expectedVersion,
+            OrderStatus targetStatus, Long actualCostMinor) {
+        return newMutation(OrderActions.ORDER_TRANSITION,
+                transitionPayload(orderId, expectedVersion, targetStatus, actualCostMinor));
+    }
+
+    static JsonObject transitionPayload(UUID orderId, long expectedVersion,
+            OrderStatus targetStatus, Long actualCostMinor) {
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(targetStatus, "targetStatus");
+        if (expectedVersion < 1 || targetStatus != OrderStatus.PURCHASING
+                && targetStatus != OrderStatus.DELIVERING && targetStatus != OrderStatus.DELIVERED
+                || (targetStatus == OrderStatus.DELIVERING) != (actualCostMinor != null)
+                || actualCostMinor != null && actualCostMinor < 0) {
+            throw new IllegalArgumentException("Fulfillment transition payload is invalid");
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("orderId", orderId.toString());
+        payload.addProperty("expectedVersion", expectedVersion);
+        payload.addProperty("targetStatus", targetStatus.name());
+        if (actualCostMinor != null) {
+            payload.addProperty("actualCostMinor", actualCostMinor);
+        }
+        return payload;
+    }
+
+    public PendingOrderMutation newConfirmation(UUID orderId, long expectedVersion) {
+        return newMutation(OrderActions.ORDER_CONFIRM, confirmationPayload(orderId, expectedVersion));
+    }
+
+    static JsonObject confirmationPayload(UUID orderId, long expectedVersion) {
+        Objects.requireNonNull(orderId, "orderId");
+        if (expectedVersion < 1) {
+            throw new IllegalArgumentException("Confirmation version must be positive");
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("orderId", orderId.toString());
+        payload.addProperty("expectedVersion", expectedVersion);
+        return payload;
+    }
+
     public CompletableFuture<MutationReceipt> submit(PendingOrderMutation operation) {
         requireActor(operation);
         return connection.requestJson(operation.action(), operation.operationId().toString(), operation.payload())

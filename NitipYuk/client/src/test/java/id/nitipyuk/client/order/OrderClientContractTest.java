@@ -11,6 +11,7 @@ import id.nitipyuk.client.auth.ServerEndpoint;
 import id.nitipyuk.shared.order.OrderStatus;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -118,6 +119,38 @@ class OrderClientContractTest {
         assertFalse(OrderClientService.isStoredOrderRejection(ProtocolErrorCode.SERVER_BUSY));
         assertFalse(OrderClientService.isStoredOrderRejection(ProtocolErrorCode.INTERNAL_ERROR));
         assertFalse(OrderClientService.isStoredOrderRejection(ProtocolErrorCode.OPERATION_ID_CONFLICT));
+    }
+
+    @Test
+    void runnerTransitionPayloadsMatchTheDocumentedActionForms() {
+        UUID orderId = UUID.randomUUID();
+        JsonObject start = OrderClientService.transitionPayload(orderId, 4, OrderStatus.PURCHASING, null);
+        assertEquals(Set.of("orderId", "expectedVersion", "targetStatus"), start.keySet());
+        assertEquals("PURCHASING", start.get("targetStatus").getAsString());
+
+        JsonObject purchase = OrderClientService.transitionPayload(orderId, 5, OrderStatus.DELIVERING, 0L);
+        assertEquals(Set.of("orderId", "expectedVersion", "targetStatus", "actualCostMinor"), purchase.keySet());
+        assertEquals(0L, purchase.get("actualCostMinor").getAsLong());
+
+        JsonObject handoff = OrderClientService.transitionPayload(orderId, 6, OrderStatus.DELIVERED, null);
+        assertEquals(Set.of("orderId", "expectedVersion", "targetStatus"), handoff.keySet());
+        assertEquals(Set.of("orderId", "expectedVersion"),
+                OrderClientService.confirmationPayload(orderId, 7).keySet());
+    }
+
+    @Test
+    void actualCostIsRequiredOnlyForThePurchaseToDeliveryTransition() {
+        UUID orderId = UUID.randomUUID();
+        assertThrows(IllegalArgumentException.class,
+                () -> OrderClientService.transitionPayload(orderId, 1, OrderStatus.DELIVERING, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> OrderClientService.transitionPayload(orderId, 1, OrderStatus.PURCHASING, 0L));
+        assertThrows(IllegalArgumentException.class,
+                () -> OrderClientService.transitionPayload(orderId, 1, OrderStatus.DELIVERING, -1L));
+        assertThrows(IllegalArgumentException.class,
+                () -> OrderClientService.transitionPayload(orderId, 0, OrderStatus.PURCHASING, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> OrderClientService.transitionPayload(orderId, 1, OrderStatus.COMPLETED, null));
     }
 
     private static PendingOrderMutation mutation(UUID actor, ServerEndpoint endpoint, String action) {

@@ -85,6 +85,48 @@
     -fx-border-radius: 12px;
 }
 
+.market-fulfillment-section {
+    -fx-spacing: 8px;
+    -fx-padding: 4px 0 8px 0;
+}
+
+.market-fulfillment-progress {
+    -fx-padding: 12px;
+    -fx-background-color: white;
+    -fx-background-radius: 10px;
+    -fx-border-color: -color-border;
+    -fx-border-radius: 10px;
+}
+
+.market-fulfillment-step {
+    -fx-padding: 8px 12px;
+    -fx-background-color: #F1F2F5;
+    -fx-background-radius: 16px;
+    -fx-text-fill: #586379;
+    -fx-font-size: 12px;
+    -fx-font-weight: 700;
+}
+
+.market-fulfillment-step.complete {
+    -fx-background-color: #E4F5EB;
+    -fx-text-fill: #157347;
+}
+
+.market-fulfillment-step.current {
+    -fx-background-color: #EFEFFF;
+    -fx-text-fill: -color-purple;
+    -fx-border-color: -color-purple;
+    -fx-border-radius: 16px;
+}
+
+.market-fulfillment-terminal {
+    -fx-padding: 10px 12px;
+    -fx-background-color: #F1F2F5;
+    -fx-background-radius: 8px;
+    -fx-text-fill: #586379;
+    -fx-font-weight: 700;
+}
+
 .market-estimate {
     -fx-font-size: 15px;
     -fx-font-weight: 700;

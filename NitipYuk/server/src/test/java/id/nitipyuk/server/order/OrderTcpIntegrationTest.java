@@ -677,6 +677,218 @@ class OrderTcpIntegrationTest {
     }
 
     @Test
+    void fulfillmentLifecycleEnforcesActorsTransitionsVersionsAndApprovedCost() throws Exception {
+        try (Fixture fixture = new Fixture(temporaryDirectory.resolve("fulfillment-lifecycle.sqlite"));
+                Peer requester = fixture.peer("requester"); Peer runner = fixture.peer("runner");
+                Peer outsider = fixture.peer("outsider")) {
+            UUID orderId = create(requester, fixture.clock.millis() + 60_000);
+            JsonObject accept = confirmationPayload(orderId, 1);
+            success(runner.request(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), accept));
+
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 2, "DELIVERED", null)), ProtocolErrorCode.INVALID_TRANSITION);
+            assertError(requester.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 2, "PURCHASING", null)), ProtocolErrorCode.FORBIDDEN);
+            assertError(outsider.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 2, "PURCHASING", null)), ProtocolErrorCode.NOT_FOUND);
+            UUID missingOrderId = UUID.randomUUID();
+            assertError(outsider.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(missingOrderId, 2, "PURCHASING", null)), ProtocolErrorCode.NOT_FOUND);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 1, "PURCHASING", null)), ProtocolErrorCode.VERSION_CONFLICT);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 2, "PURCHASING", 100L)), ProtocolErrorCode.INVALID_REQUEST);
+
+            UUID purchasingOperation = UUID.randomUUID();
+            JsonObject purchasing = transitionPayload(orderId, 2, "PURCHASING", null);
+            ProtocolEnvelope purchasingReply = runner.request(OrderActions.ORDER_TRANSITION, purchasingOperation,
+                    purchasing);
+            assertMutation(purchasingReply, orderId, "PURCHASING", 3);
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, purchasingOperation, purchasing),
+                    orderId, "PURCHASING", 3);
+            assertEquals("PURCHASING", fixture.orderStatus(orderId));
+            assertEquals(3, fixture.orderVersion(orderId));
+            assertEquals(3, fixture.historyCount(orderId));
+            JsonObject operationStatus = success(runner.request(OrderActions.OPERATION_STATUS, null,
+                    fields("operationId", purchasingOperation.toString())));
+            assertEquals("COMMITTED", operationStatus.get("state").getAsString());
+            assertEquals("PURCHASING", operationStatus.getAsJsonObject("result").get("status").getAsString());
+
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, purchasingOperation,
+                    transitionPayload(orderId, 3, "DELIVERING", 9_000L)),
+                    ProtocolErrorCode.OPERATION_ID_CONFLICT);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 3, "DELIVERING", null)), ProtocolErrorCode.INVALID_REQUEST);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 3, "PURCHASING", null)), ProtocolErrorCode.INVALID_TRANSITION);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 3, "DELIVERING", -1L)), ProtocolErrorCode.INVALID_REQUEST);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 3, "DELIVERING", 20_001L)), ProtocolErrorCode.BUDGET_EXCEEDED);
+            JsonObject overflowingCost = transitionPayload(orderId, 3, "DELIVERING", null);
+            overflowingCost.add("actualCostMinor", new com.google.gson.JsonPrimitive(
+                    new java.math.BigDecimal("9223372036854775808")));
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(), overflowingCost),
+                    ProtocolErrorCode.INVALID_REQUEST);
+            assertEquals("PURCHASING", fixture.orderStatus(orderId));
+            assertEquals(3, fixture.orderVersion(orderId));
+            assertEquals(3, fixture.historyCount(orderId));
+
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 3, "DELIVERING", 19_500L)), orderId, "DELIVERING", 4);
+            assertEquals(19_500L, fixture.orderActualCost(orderId));
+            JsonObject detail = success(requester.request(OrderActions.ORDER_GET, null, idPayload(orderId)))
+                    .getAsJsonObject("order");
+            assertEquals("DELIVERING", detail.get("status").getAsString());
+            assertEquals(19_500L, detail.get("actualCostMinor").getAsLong());
+            assertEquals(4, detail.get("version").getAsLong());
+            assertEquals(fixture.actorId("runner"), fixture.historyActorId(orderId, 4));
+            assertEquals("PURCHASING", fixture.historyFromStatus(orderId, 4));
+            assertEquals("DELIVERING", fixture.historyToStatus(orderId, 4));
+
+            assertError(requester.request(OrderActions.ORDER_CONFIRM, UUID.randomUUID(),
+                    confirmationPayload(orderId, 4)), ProtocolErrorCode.INVALID_TRANSITION);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 4, "DELIVERING", null)), ProtocolErrorCode.INVALID_TRANSITION);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 4, "COMPLETED", null)), ProtocolErrorCode.INVALID_REQUEST);
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 4, "DELIVERED", null)), orderId, "DELIVERED", 5);
+            assertEquals(5, fixture.historyCount(orderId));
+            assertEquals(fixture.actorId("runner"), fixture.historyActorId(orderId, 5));
+            assertEquals("DELIVERING", fixture.historyFromStatus(orderId, 5));
+            assertEquals("DELIVERED", fixture.historyToStatus(orderId, 5));
+
+            assertError(runner.request(OrderActions.ORDER_CONFIRM, UUID.randomUUID(),
+                    confirmationPayload(orderId, 5)), ProtocolErrorCode.FORBIDDEN);
+            assertError(outsider.request(OrderActions.ORDER_CONFIRM, UUID.randomUUID(),
+                    confirmationPayload(orderId, 5)), ProtocolErrorCode.NOT_FOUND);
+            assertError(outsider.request(OrderActions.ORDER_CONFIRM, UUID.randomUUID(),
+                    confirmationPayload(missingOrderId, 5)), ProtocolErrorCode.NOT_FOUND);
+            assertError(requester.request(OrderActions.ORDER_CONFIRM, UUID.randomUUID(),
+                    confirmationPayload(orderId, 4)), ProtocolErrorCode.VERSION_CONFLICT);
+            assertMutation(requester.request(OrderActions.ORDER_CONFIRM, UUID.randomUUID(),
+                    confirmationPayload(orderId, 5)), orderId, "COMPLETED", 6);
+
+            JsonObject finalDetail = success(requester.request(OrderActions.ORDER_GET, null, idPayload(orderId)))
+                    .getAsJsonObject("order");
+            assertEquals("COMPLETED", finalDetail.get("status").getAsString());
+            assertEquals(19_500L, finalDetail.get("actualCostMinor").getAsLong());
+            assertEquals(6, fixture.orderVersion(orderId));
+            assertEquals(6, fixture.historyCount(orderId));
+            assertEquals(fixture.actorId("requester"), fixture.historyActorId(orderId, 6));
+            assertEquals("DELIVERED", fixture.historyFromStatus(orderId, 6));
+            assertEquals("COMPLETED", fixture.historyToStatus(orderId, 6));
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(orderId, 6, "DELIVERED", null)), ProtocolErrorCode.INVALID_TRANSITION);
+            assertEquals(6, fixture.historyCount(orderId));
+        }
+    }
+
+    @Test
+    void fulfillmentOperationInsertFailureRollsBackActualCostStateHistoryAndReplayCommitsOnce() throws Exception {
+        try (Fixture fixture = new Fixture(temporaryDirectory.resolve("fulfillment-rollback.sqlite"));
+                Peer requester = fixture.peer("requester"); Peer runner = fixture.peer("runner")) {
+            UUID orderId = create(requester, fixture.clock.millis() + 60_000);
+            success(runner.request(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), confirmationPayload(orderId, 1)));
+            JsonObject purchasing = transitionPayload(orderId, 2, "PURCHASING", null);
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(), purchasing),
+                    orderId, "PURCHASING", 3);
+            try (Connection connection = fixture.database.openConnection(); Statement statement = connection.createStatement()) {
+                statement.execute("""
+                        CREATE TRIGGER reject_transition_operation BEFORE INSERT ON processed_operations
+                        WHEN NEW.action = 'ORDER_TRANSITION'
+                        BEGIN SELECT RAISE(ABORT, 'synthetic transition result failure'); END
+                        """);
+            }
+
+            UUID operationId = UUID.randomUUID();
+            JsonObject recordPurchase = transitionPayload(orderId, 3, "DELIVERING", 19_500L);
+            assertError(runner.request(OrderActions.ORDER_TRANSITION, operationId, recordPurchase),
+                    ProtocolErrorCode.INTERNAL_ERROR);
+            assertEquals("PURCHASING", fixture.orderStatus(orderId));
+            assertEquals(3, fixture.orderVersion(orderId));
+            assertEquals(0, fixture.count("SELECT COUNT(*) FROM orders WHERE id = '" + orderId
+                    + "' AND actual_cost_minor IS NOT NULL"));
+            assertEquals(3, fixture.historyCount(orderId));
+            assertEquals(3, fixture.operationCount());
+            JsonObject unknown = success(runner.request(OrderActions.OPERATION_STATUS, null,
+                    fields("operationId", operationId.toString())));
+            assertEquals("NOT_FOUND", unknown.get("state").getAsString());
+            assertFalse(unknown.get("conclusive").getAsBoolean());
+
+            try (Connection connection = fixture.database.openConnection(); Statement statement = connection.createStatement()) {
+                statement.execute("DROP TRIGGER reject_transition_operation");
+            }
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, operationId, recordPurchase),
+                    orderId, "DELIVERING", 4);
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, operationId, recordPurchase),
+                    orderId, "DELIVERING", 4);
+            assertEquals("DELIVERING", fixture.orderStatus(orderId));
+            assertEquals(4, fixture.orderVersion(orderId));
+            assertEquals(19_500L, fixture.orderActualCost(orderId));
+            assertEquals(4, fixture.historyCount(orderId));
+            assertEquals(4, fixture.operationCount());
+            assertEquals(fixture.actorId("runner"), fixture.historyActorId(orderId, 4));
+        }
+    }
+
+    @Test
+    void runnerMayCancelPurchasingOnlyAfterAttestingNoSpendAndCannotCancelAfterCostIsRecorded() throws Exception {
+        try (Fixture fixture = new Fixture(temporaryDirectory.resolve("purchase-cancellation.sqlite"));
+                Peer requester = fixture.peer("requester"); Peer runner = fixture.peer("runner")) {
+            UUID failedOrder = create(requester, fixture.clock.millis() + 60_000);
+            success(runner.request(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), confirmationPayload(failedOrder, 1)));
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(failedOrder, 2, "PURCHASING", null)), failedOrder, "PURCHASING", 3);
+
+            JsonObject missingAttestation = fields("orderId", failedOrder.toString());
+            missingAttestation.addProperty("expectedVersion", 3);
+            missingAttestation.addProperty("reason", "Barang tidak tersedia");
+            assertError(runner.request(OrderActions.ORDER_CANCEL, UUID.randomUUID(), missingAttestation),
+                    ProtocolErrorCode.INVALID_TRANSITION);
+            JsonObject missingReason = fields("orderId", failedOrder.toString());
+            missingReason.addProperty("expectedVersion", 3);
+            missingReason.addProperty("purchaseFailed", true);
+            assertError(runner.request(OrderActions.ORDER_CANCEL, UUID.randomUUID(), missingReason),
+                    ProtocolErrorCode.INVALID_TRANSITION);
+            assertEquals("PURCHASING", fixture.orderStatus(failedOrder));
+            assertEquals(3, fixture.historyCount(failedOrder));
+
+            JsonObject attestedFailure = fields("orderId", failedOrder.toString());
+            attestedFailure.addProperty("expectedVersion", 3);
+            attestedFailure.addProperty("reason", "Barang tidak tersedia");
+            attestedFailure.addProperty("purchaseFailed", true);
+            assertMutation(runner.request(OrderActions.ORDER_CANCEL, UUID.randomUUID(), attestedFailure),
+                    failedOrder, "CANCELLED", 4);
+            assertEquals(0, fixture.count("SELECT COUNT(*) FROM orders WHERE id = '" + failedOrder
+                    + "' AND actual_cost_minor IS NOT NULL"));
+            assertEquals(4, fixture.historyCount(failedOrder));
+            assertEquals(fixture.actorId("runner"), fixture.historyActorId(failedOrder, 4));
+            assertEquals("PURCHASING", fixture.historyFromStatus(failedOrder, 4));
+            assertEquals("CANCELLED", fixture.historyToStatus(failedOrder, 4));
+            assertEquals("Barang tidak tersedia", fixture.historyReason(failedOrder, 4));
+
+            UUID spentOrder = create(requester, fixture.clock.millis() + 60_000);
+            success(runner.request(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), confirmationPayload(spentOrder, 1)));
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(spentOrder, 2, "PURCHASING", null)), spentOrder, "PURCHASING", 3);
+            assertMutation(runner.request(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transitionPayload(spentOrder, 3, "DELIVERING", 1_000L)), spentOrder, "DELIVERING", 4);
+            JsonObject attemptedAfterSpend = fields("orderId", spentOrder.toString());
+            attemptedAfterSpend.addProperty("expectedVersion", 4);
+            attemptedAfterSpend.addProperty("reason", "Pesanan gagal");
+            attemptedAfterSpend.addProperty("purchaseFailed", true);
+            assertError(runner.request(OrderActions.ORDER_CANCEL, UUID.randomUUID(), attemptedAfterSpend),
+                    ProtocolErrorCode.INVALID_TRANSITION);
+            assertEquals("DELIVERING", fixture.orderStatus(spentOrder));
+            assertEquals(4, fixture.orderVersion(spentOrder));
+            assertEquals(1_000L, fixture.orderActualCost(spentOrder));
+            assertEquals(4, fixture.historyCount(spentOrder));
+        }
+    }
+
+    @Test
     void lostCreateResponseReplaysAcrossServerRestartWithoutDuplicateOrderOrPii() throws Exception {
         try (Fixture fixture = new Fixture(temporaryDirectory.resolve("lost-response.sqlite"))) {
             CountDownLatch committed = new CountDownLatch(1);
@@ -806,6 +1018,30 @@ class OrderTcpIntegrationTest {
         payload.addProperty("feeMinor", 2_000);
         payload.addProperty("deadlineMs", deadline);
         return payload;
+    }
+
+    private static JsonObject transitionPayload(UUID orderId, long expectedVersion, String targetStatus,
+            Long actualCostMinor) {
+        JsonObject payload = fields("orderId", orderId.toString());
+        payload.addProperty("expectedVersion", expectedVersion);
+        payload.addProperty("targetStatus", targetStatus);
+        if (actualCostMinor != null) {
+            payload.addProperty("actualCostMinor", actualCostMinor);
+        }
+        return payload;
+    }
+
+    private static JsonObject confirmationPayload(UUID orderId, long expectedVersion) {
+        JsonObject payload = fields("orderId", orderId.toString());
+        payload.addProperty("expectedVersion", expectedVersion);
+        return payload;
+    }
+
+    private static void assertMutation(ProtocolEnvelope envelope, UUID orderId, String status, long version) {
+        JsonObject result = success(envelope);
+        assertEquals(orderId.toString(), result.get("orderId").getAsString());
+        assertEquals(status, result.get("status").getAsString());
+        assertEquals(version, result.get("version").getAsLong());
     }
 
     private static JsonObject page(int page, int pageSize) {
@@ -1039,6 +1275,25 @@ class OrderTcpIntegrationTest {
         private UUID historyActorId(UUID orderId, long resultingVersion) throws Exception {
             return UUID.fromString(singleText("SELECT actor_id FROM order_status_history WHERE order_id = '"
                     + orderId + "' AND resulting_version = " + resultingVersion));
+        }
+
+        private String historyFromStatus(UUID orderId, long resultingVersion) throws Exception {
+            return singleText("SELECT from_status FROM order_status_history WHERE order_id = '"
+                    + orderId + "' AND resulting_version = " + resultingVersion);
+        }
+
+        private String historyToStatus(UUID orderId, long resultingVersion) throws Exception {
+            return singleText("SELECT to_status FROM order_status_history WHERE order_id = '"
+                    + orderId + "' AND resulting_version = " + resultingVersion);
+        }
+
+        private String historyReason(UUID orderId, long resultingVersion) throws Exception {
+            return singleText("SELECT reason FROM order_status_history WHERE order_id = '"
+                    + orderId + "' AND resulting_version = " + resultingVersion);
+        }
+
+        private long orderActualCost(UUID orderId) throws Exception {
+            return singleLong("SELECT actual_cost_minor FROM orders WHERE id = '" + orderId + "'");
         }
 
         private long orderVersion(UUID orderId) throws Exception {

@@ -330,6 +330,136 @@ public final class OrderService {
         });
     }
 
+    public MutationOutcome transition(
+            UUID actorId, UUID operationId, byte[] payload, UUID orderId, long expectedVersion,
+            OrderStatus target, Long actualCostMinor) throws SQLException {
+        Objects.requireNonNull(target, "target");
+        return mutate(actorId, operationId, "ORDER_TRANSITION", payload, connection -> {
+            OrderRow current = findRow(connection, orderId);
+            if (current == null) {
+                return rejected(ProtocolErrorCode.NOT_FOUND);
+            }
+            if (!actorId.equals(current.runnerId())) {
+                return rejected(current.requesterId().equals(actorId)
+                        ? ProtocolErrorCode.FORBIDDEN : ProtocolErrorCode.NOT_FOUND);
+            }
+            if (current.version() != expectedVersion || expectedVersion >= LAST_NORMAL_VERSION) {
+                return rejected(ProtocolErrorCode.VERSION_CONFLICT);
+            }
+            boolean legalEdge = switch (current.status()) {
+                case ACCEPTED -> target == OrderStatus.PURCHASING;
+                case PURCHASING -> target == OrderStatus.DELIVERING;
+                case DELIVERING -> target == OrderStatus.DELIVERED;
+                default -> false;
+            };
+            if (!legalEdge) {
+                return rejected(ProtocolErrorCode.INVALID_TRANSITION);
+            }
+            boolean recordsActualCost = current.status() == OrderStatus.PURCHASING
+                    && target == OrderStatus.DELIVERING;
+            if (recordsActualCost != (actualCostMinor != null)) {
+                return rejected(ProtocolErrorCode.INVALID_REQUEST);
+            }
+            if (actualCostMinor != null && actualCostMinor < 0) {
+                return rejected(ProtocolErrorCode.INVALID_REQUEST);
+            }
+            if (recordsActualCost && actualCostMinor > current.budgetMinor()) {
+                return rejected(ProtocolErrorCode.BUDGET_EXCEEDED);
+            }
+
+            long timestamp = now();
+            long resultingVersion = expectedVersion + 1;
+            int updated;
+            if (recordsActualCost) {
+                try (PreparedStatement statement = connection.prepareStatement("""
+                        UPDATE orders SET status = ?, actual_cost_minor = ?, version = version + 1,
+                            updated_at_ms = MAX(updated_at_ms, ?)
+                        WHERE id = ? AND runner_id = ? AND status = ? AND version = ? AND budget_minor >= ?
+                        """)) {
+                    statement.setString(1, target.name());
+                    statement.setLong(2, actualCostMinor);
+                    statement.setLong(3, timestamp);
+                    statement.setString(4, orderId.toString());
+                    statement.setString(5, actorId.toString());
+                    statement.setString(6, current.status().name());
+                    statement.setLong(7, expectedVersion);
+                    statement.setLong(8, actualCostMinor);
+                    updated = statement.executeUpdate();
+                }
+            } else {
+                try (PreparedStatement statement = connection.prepareStatement("""
+                        UPDATE orders SET status = ?, version = version + 1,
+                            updated_at_ms = MAX(updated_at_ms, ?)
+                        WHERE id = ? AND runner_id = ? AND status = ? AND version = ?
+                        """)) {
+                    statement.setString(1, target.name());
+                    statement.setLong(2, timestamp);
+                    statement.setString(3, orderId.toString());
+                    statement.setString(4, actorId.toString());
+                    statement.setString(5, current.status().name());
+                    statement.setLong(6, expectedVersion);
+                    updated = statement.executeUpdate();
+                }
+            }
+            if (updated != 1) {
+                return rejected(ProtocolErrorCode.VERSION_CONFLICT);
+            }
+            insertHistory(connection, orderId, actorId, current.status(), target,
+                    transitionReason(current.status(), target), timestamp, resultingVersion);
+            return committed(orderResult(orderId, target, resultingVersion));
+        });
+    }
+
+    public MutationOutcome confirm(
+            UUID actorId, UUID operationId, byte[] payload, UUID orderId, long expectedVersion)
+            throws SQLException {
+        return mutate(actorId, operationId, "ORDER_CONFIRM", payload, connection -> {
+            OrderRow current = findRow(connection, orderId);
+            if (current == null) {
+                return rejected(ProtocolErrorCode.NOT_FOUND);
+            }
+            if (!actorId.equals(current.requesterId())) {
+                return rejected(actorId.equals(current.runnerId())
+                        ? ProtocolErrorCode.FORBIDDEN : ProtocolErrorCode.NOT_FOUND);
+            }
+            if (current.version() != expectedVersion || expectedVersion >= LAST_NORMAL_VERSION) {
+                return rejected(ProtocolErrorCode.VERSION_CONFLICT);
+            }
+            if (current.status() != OrderStatus.DELIVERED) {
+                return rejected(ProtocolErrorCode.INVALID_TRANSITION);
+            }
+
+            long timestamp = now();
+            long resultingVersion = expectedVersion + 1;
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE orders SET status = 'COMPLETED', version = version + 1,
+                        updated_at_ms = MAX(updated_at_ms, ?)
+                    WHERE id = ? AND requester_id = ? AND status = 'DELIVERED' AND version = ?
+                    """)) {
+                statement.setLong(1, timestamp);
+                statement.setString(2, orderId.toString());
+                statement.setString(3, actorId.toString());
+                statement.setLong(4, expectedVersion);
+                if (statement.executeUpdate() != 1) {
+                    return rejected(ProtocolErrorCode.VERSION_CONFLICT);
+                }
+            }
+            insertHistory(connection, orderId, actorId, OrderStatus.DELIVERED, OrderStatus.COMPLETED,
+                    "REQUESTER_CONFIRMED_DELIVERY", timestamp, resultingVersion);
+            return committed(orderResult(orderId, OrderStatus.COMPLETED, resultingVersion));
+        });
+    }
+
+    private static String transitionReason(OrderStatus from, OrderStatus to) {
+        if (from == OrderStatus.ACCEPTED && to == OrderStatus.PURCHASING) {
+            return "RUNNER_STARTED_PURCHASE";
+        }
+        if (from == OrderStatus.PURCHASING && to == OrderStatus.DELIVERING) {
+            return "RUNNER_RECORDED_PURCHASE_COST";
+        }
+        return "RUNNER_REPORTED_DELIVERY";
+    }
+
     public MutationOutcome cancel(
             UUID actorId, UUID operationId, byte[] payload, UUID orderId, long expectedVersion,
             String reason, Boolean purchaseFailed) throws SQLException {
@@ -598,14 +728,14 @@ public final class OrderService {
 
     private static OrderRow findRow(Connection connection, UUID orderId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT requester_id, runner_id, status, deadline_ms, version
+                SELECT requester_id, runner_id, status, deadline_ms, version, budget_minor
                 FROM orders WHERE id = ?
                 """)) {
             statement.setString(1, orderId.toString());
             try (ResultSet result = statement.executeQuery()) {
                 return result.next() ? new OrderRow(UUID.fromString(result.getString("requester_id")),
                         nullableUuid(result.getString("runner_id")), OrderStatus.valueOf(result.getString("status")),
-                        result.getLong("deadline_ms"), result.getLong("version")) : null;
+                        result.getLong("deadline_ms"), result.getLong("version"), result.getLong("budget_minor")) : null;
             }
         }
     }
@@ -707,7 +837,8 @@ public final class OrderService {
         byte[] execute(Connection connection) throws SQLException;
     }
 
-    private record OrderRow(UUID requesterId, UUID runnerId, OrderStatus status, long deadlineMs, long version) { }
+    private record OrderRow(
+            UUID requesterId, UUID runnerId, OrderStatus status, long deadlineMs, long version, long budgetMinor) { }
     private record DueOrder(UUID id, long version) { }
     private record QueryFilter(String sql, List<Object> values) {
         private QueryFilter {

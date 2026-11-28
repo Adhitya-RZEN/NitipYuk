@@ -12,6 +12,7 @@ import id.nitipyuk.server.security.SessionRegistry;
 import id.nitipyuk.shared.order.OrderActions;
 import id.nitipyuk.shared.order.OrderHistoryEntry;
 import id.nitipyuk.shared.order.OrderListItem;
+import id.nitipyuk.shared.order.OrderStatus;
 import id.nitipyuk.shared.order.OrderSummary;
 import id.nitipyuk.shared.protocol.ProtocolEnvelope;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
@@ -27,6 +28,7 @@ public final class OrderRequestHandler implements TcpRequestHandler {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final int MAX_PAGE = 20_000;
     private static final int MAX_PAGE_SIZE = 10;
+    private static final Set<String> RUNNER_TARGETS = Set.of("PURCHASING", "DELIVERING", "DELIVERED");
     private static final Set<String> DRAFT_FIELDS = Set.of(
             "title", "details", "purchaseLocation", "privateDeliveryAddress", "notes",
             "budgetMinor", "feeMinor", "deadlineMs");
@@ -63,6 +65,8 @@ public final class OrderRequestHandler implements TcpRequestHandler {
                 case OrderActions.ORDER_UPDATE -> update(actorId, request, payload);
                 case OrderActions.ORDER_ACCEPT -> accept(actorId, request, payload);
                 case OrderActions.ORDER_CANCEL -> cancel(actorId, request, payload);
+                case OrderActions.ORDER_TRANSITION -> transition(actorId, request, payload);
+                case OrderActions.ORDER_CONFIRM -> confirm(actorId, request, payload);
                 default -> throw invalidRequest();
             };
         } catch (IdempotencyConflictException exception) {
@@ -174,6 +178,28 @@ public final class OrderRequestHandler implements TcpRequestHandler {
         }
         return response(orders.cancel(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
                 version(payload, "expectedVersion"), reason, purchaseFailed));
+    }
+
+    private JsonObject transition(UUID actorId, ProtocolEnvelope request, JsonObject payload) throws Exception {
+        requireMutation(request);
+        requireOptionalFields(payload, Set.of("orderId", "expectedVersion", "targetStatus"),
+                Set.of("actualCostMinor"));
+        String targetText = text(payload, "targetStatus", 16, true);
+        if (!RUNNER_TARGETS.contains(targetText)) {
+            throw invalidRequest();
+        }
+        OrderStatus target = OrderStatus.valueOf(targetText);
+        Long actualCostMinor = payload.has("actualCostMinor")
+                ? integer(payload, "actualCostMinor") : null;
+        return response(orders.transition(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
+                version(payload, "expectedVersion"), target, actualCostMinor));
+    }
+
+    private JsonObject confirm(UUID actorId, ProtocolEnvelope request, JsonObject payload) throws Exception {
+        requireMutation(request);
+        requireFields(payload, Set.of("orderId", "expectedVersion"));
+        return response(orders.confirm(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
+                version(payload, "expectedVersion")));
     }
 
     private static JsonObject response(OrderService.MutationOutcome outcome) throws TcpRequestException {

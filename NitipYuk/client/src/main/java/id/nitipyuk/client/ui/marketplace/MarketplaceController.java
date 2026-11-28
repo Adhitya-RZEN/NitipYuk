@@ -49,6 +49,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -487,9 +488,17 @@ public final class MarketplaceController implements AutoCloseable {
         if (order.runnerDisplayName() != null) {
             card.getChildren().add(labeledValue("Runner", order.runnerDisplayName()));
         }
+        if (order.actualCostMinor() != null) {
+            card.getChildren().add(labeledValue("Biaya pembelian aktual", money(order.actualCostMinor())));
+            card.getChildren().add(labeledValue("Total akhir",
+                    money(finalTotal(order.actualCostMinor(), order.feeMinor()))));
+        }
         screenBody.getChildren().add(card);
+        if (order.runnerId() != null) {
+            screenBody.getChildren().add(fulfillmentProgress(order.status()));
+        }
 
-        HBox actions = new HBox(10);
+        FlowPane actions = new FlowPane(10, 10);
         actions.setAlignment(Pos.CENTER_LEFT);
         if (canonicalRefreshRequired) {
             actions.getChildren().add(outlineButton("Muat ulang data dari server", this::refreshCurrentOrder));
@@ -503,6 +512,22 @@ public final class MarketplaceController implements AutoCloseable {
                 actions.getChildren().add(primaryButton("Ambil titipan", () -> accept(order)));
             } else if (isAssignedRunner(order) && order.status() == OrderStatus.ACCEPTED) {
                 actions.getChildren().add(outlineButton("Batalkan penugasan", () -> cancel(order)));
+            } else if (isAssignedRunner(order) && order.status() == OrderStatus.PURCHASING) {
+                actions.getChildren().add(outlineButton("Batalkan jika pembelian gagal", () -> cancel(order)));
+            }
+            if (isAssignedRunner(order)) {
+                switch (order.status()) {
+                    case ACCEPTED -> actions.getChildren().add(primaryButton(
+                            "Mulai pembelian", () -> transition(order, OrderStatus.PURCHASING, null)));
+                    case PURCHASING -> actions.getChildren().add(primaryButton(
+                            "Catat pembelian & mulai antar", () -> recordPurchase(order)));
+                    case DELIVERING -> actions.getChildren().add(primaryButton(
+                            "Tandai sudah diserahkan", () -> transition(order, OrderStatus.DELIVERED, null)));
+                    default -> { }
+                }
+            }
+            if (isRequester(order) && order.status() == OrderStatus.DELIVERED) {
+                actions.getChildren().add(primaryButton("Konfirmasi sudah diterima", () -> confirmReceived(order)));
             }
             if (isParticipant(order)) {
                 actions.getChildren().add(outlineButton("Lihat riwayat", () -> openHistory(order)));
@@ -514,6 +539,134 @@ public final class MarketplaceController implements AutoCloseable {
         if (notice != null) {
             screenBody.getChildren().add(messageBox(notice, noticeIsError));
         }
+    }
+
+    private Node fulfillmentProgress(OrderStatus status) {
+        VBox section = new VBox(8);
+        section.getStyleClass().add("market-fulfillment-section");
+        Label heading = new Label("Perjalanan titipan");
+        heading.getStyleClass().add("section-title");
+        section.getChildren().add(heading);
+        if (status == OrderStatus.CANCELLED || status == OrderStatus.EXPIRED) {
+            Label terminal = new Label(status == OrderStatus.CANCELLED
+                    ? "Pemenuhan dibatalkan" : "Batas waktu terlewati");
+            terminal.getStyleClass().add("market-fulfillment-terminal");
+            section.getChildren().add(terminal);
+            return section;
+        }
+        FlowPane progress = new FlowPane(8, 8);
+        progress.getStyleClass().add("market-fulfillment-progress");
+        progress.setAccessibleText("Tahap pemenuhan titipan: " + statusLabel(status));
+        OrderStatus[] steps = {OrderStatus.ACCEPTED, OrderStatus.PURCHASING, OrderStatus.DELIVERING,
+                OrderStatus.DELIVERED, OrderStatus.COMPLETED};
+        String[] labels = {"Diambil", "Pembelian", "Pengantaran", "Diserahkan", "Selesai"};
+        int current = java.util.Arrays.asList(steps).indexOf(status);
+        for (int index = 0; index < steps.length; index++) {
+            String stage = labels[index] + (index < current ? " · Selesai" : index == current ? " · Saat ini" : "");
+            Label step = new Label(stage);
+            step.getStyleClass().add("market-fulfillment-step");
+            if (index < current) {
+                step.getStyleClass().add("complete");
+            } else if (index == current) {
+                step.getStyleClass().add("current");
+            }
+            step.setAccessibleText(labels[index] + (index < current ? ", selesai"
+                    : index == current ? ", tahap sekarang" : ", berikutnya"));
+            progress.getChildren().add(step);
+        }
+        section.getChildren().add(progress);
+        return section;
+    }
+
+    private void transition(OrderSummary order, OrderStatus target, Long actualCostMinor) {
+        if (!canStartMutation() || !mutationContextStillCurrent(order, sessionGeneration)) {
+            return;
+        }
+        PendingOrderMutation retained;
+        try {
+            JsonObject payload = orders.newTransition(order.id(), order.version(), target, actualCostMinor).payload();
+            retained = beginMutation(OrderActions.ORDER_TRANSITION, payload);
+        } catch (IllegalArgumentException invalid) {
+            showNotice("Biaya pembelian tidak valid. Masukkan jumlah Rupiah antara Rp 0 dan anggaran.", true);
+            return;
+        }
+        if (retained == null) {
+            return;
+        }
+        submitMutation(retained, transitionSuccessText(target),
+                receipt -> openDetail(receipt.orderId(), Screen.MY_ORDERS));
+    }
+
+    private void recordPurchase(OrderSummary order) {
+        if (!canStartMutation() || !mutationContextStillCurrent(order, sessionGeneration)) {
+            return;
+        }
+        long session = sessionGeneration;
+        TextInputDialog dialog = new TextInputDialog(order.actualCostMinor() == null
+                ? "" : Long.toString(order.actualCostMinor()));
+        dialog.initOwner(ownerWindow);
+        dialog.setTitle("Catat biaya pembelian");
+        dialog.setHeaderText("Biaya aktual harus sesuai pembelian dan tidak melebihi anggaran.");
+        dialog.setContentText("Biaya aktual (Rupiah):");
+        var answer = dialog.showAndWait();
+        if (answer.isEmpty() || !mutationContextStillCurrent(order, session)) {
+            return;
+        }
+        String input = answer.orElse("").strip();
+        if (!input.matches("[0-9]{1,19}")) {
+            showNotice("Masukkan biaya aktual sebagai angka Rupiah bulat.", true);
+            return;
+        }
+        final long actualCost;
+        try {
+            actualCost = Long.parseLong(input);
+        } catch (NumberFormatException invalid) {
+            showNotice("Biaya aktual melampaui batas angka yang didukung.", true);
+            return;
+        }
+        if (actualCost < 0 || actualCost > order.budgetMinor()) {
+            showNotice("Biaya aktual harus berada antara Rp 0 dan anggaran " + money(order.budgetMinor()) + ".", true);
+            return;
+        }
+        if (!mutationContextStillCurrent(order, session)) {
+            return;
+        }
+        transition(order, OrderStatus.DELIVERING, actualCost);
+    }
+
+    private void confirmReceived(OrderSummary order) {
+        if (!canStartMutation()) {
+            return;
+        }
+        long session = sessionGeneration;
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.initOwner(ownerWindow);
+        confirm.setTitle("Konfirmasi penerimaan");
+        confirm.setHeaderText("Apakah titipan sudah kamu terima?");
+        confirm.setContentText("Konfirmasi ini menandai titipan selesai. Tidak ada pembayaran yang dilakukan di aplikasi.");
+        confirm.getButtonTypes().setAll(javafx.scene.control.ButtonType.CANCEL,
+                new javafx.scene.control.ButtonType("Ya, sudah diterima", javafx.scene.control.ButtonBar.ButtonData.OK_DONE));
+        if (confirm.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL).getButtonData()
+                != javafx.scene.control.ButtonBar.ButtonData.OK_DONE
+                || !mutationContextStillCurrent(order, session)) {
+            return;
+        }
+        PendingOrderMutation operation = beginMutation(OrderActions.ORDER_CONFIRM,
+                orders.newConfirmation(order.id(), order.version()).payload());
+        if (operation == null) {
+            return;
+        }
+        submitMutation(operation, "Penerimaan dikonfirmasi.",
+                receipt -> openDetail(receipt.orderId(), Screen.MY_ORDERS));
+    }
+
+    private static String transitionSuccessText(OrderStatus target) {
+        return switch (target) {
+            case PURCHASING -> "Tahap pembelian dimulai.";
+            case DELIVERING -> "Pembelian tercatat dan tahap pengantaran dimulai.";
+            case DELIVERED -> "Penyerahan titipan tercatat.";
+            default -> "Perubahan status tersimpan.";
+        };
     }
 
     private void loadDetail(UUID orderId, long session, long request) {
@@ -916,8 +1069,8 @@ public final class MarketplaceController implements AutoCloseable {
             pendingMutations.resolve(operation);
             renderRecoveryBanner();
             if (stillOnSubmittedScreen) {
-                showNotice(successText, false);
                 after.accept(receipt);
+                showNotice(successText, false);
             } else {
                 showScreen(currentScreen);
             }
@@ -1335,7 +1488,7 @@ public final class MarketplaceController implements AutoCloseable {
         Label date = new Label(LOCAL_DATE_TIME.format(Instant.ofEpochMilli(entry.occurredAtMs())
                 .atZone(ZoneId.systemDefault())));
         date.getStyleClass().add("field-hint");
-        Label reason = new Label(entry.reason().isBlank() ? "Status diperbarui." : entry.reason());
+        Label reason = new Label(displayHistoryReason(entry));
         reason.setWrapText(true);
         row.getChildren().addAll(top, date, reason);
         row.setAccessibleText("Versi " + entry.resultingVersion() + ", " + statusLabel(entry.toStatus()));
@@ -1640,6 +1793,41 @@ public final class MarketplaceController implements AutoCloseable {
 
     private static long estimatedTotal(long budget, long fee) {
         return Math.addExact(budget, fee);
+    }
+
+    static long finalTotal(long actualCost, long fee) {
+        if (actualCost < 0 || fee < 0) {
+            throw new IllegalArgumentException("Order amounts cannot be negative");
+        }
+        return Math.addExact(actualCost, fee);
+    }
+
+    static String displayHistoryReason(OrderHistoryEntry entry) {
+        String reason = entry.reason();
+        if (entry.toStatus() == OrderStatus.CANCELLED) {
+            return reason.isBlank() ? "Titipan dibatalkan." : reason;
+        }
+        if (entry.fromStatus() == OrderStatus.OPEN && entry.toStatus() == OrderStatus.OPEN
+                && "ORDER_UPDATED".equals(reason)) {
+            return "Detail titipan diperbarui.";
+        }
+        if (entry.fromStatus() == OrderStatus.ACCEPTED && entry.toStatus() == OrderStatus.PURCHASING
+                && "RUNNER_STARTED_PURCHASE".equals(reason)) {
+            return "Runner memulai pembelian.";
+        }
+        if (entry.fromStatus() == OrderStatus.PURCHASING && entry.toStatus() == OrderStatus.DELIVERING
+                && "RUNNER_RECORDED_PURCHASE_COST".equals(reason)) {
+            return "Biaya pembelian aktual dicatat.";
+        }
+        if (entry.fromStatus() == OrderStatus.DELIVERING && entry.toStatus() == OrderStatus.DELIVERED
+                && "RUNNER_REPORTED_DELIVERY".equals(reason)) {
+            return "Runner menandai titipan sudah diserahkan.";
+        }
+        if (entry.fromStatus() == OrderStatus.DELIVERED && entry.toStatus() == OrderStatus.COMPLETED
+                && "REQUESTER_CONFIRMED_DELIVERY".equals(reason)) {
+            return "Pemesan mengonfirmasi penerimaan titipan.";
+        }
+        return reason.isBlank() ? "Status diperbarui." : reason;
     }
 
     private static String formatDeadline(long time) {
