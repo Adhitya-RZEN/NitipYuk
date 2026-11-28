@@ -33,10 +33,10 @@ class OrderContractTest {
     @Test
     void orderSummaryRejectsOverflowAndSelfAssignmentAndMissingDeliveryCost() {
         UUID requester = UUID.randomUUID();
-        assertThrows(IllegalArgumentException.class, () -> summary(requester, UUID.randomUUID(),
+        assertThrows(IllegalArgumentException.class, () -> summary(requester, null,
                 OrderStatus.OPEN, Long.MAX_VALUE, 1, null));
         assertThrows(IllegalArgumentException.class, () -> summary(requester, requester,
-                OrderStatus.OPEN, 10, 0, null));
+                OrderStatus.ACCEPTED, 10, 0, null));
         assertThrows(IllegalArgumentException.class, () -> summary(UUID.randomUUID(), UUID.randomUUID(),
                 OrderStatus.DELIVERING, 10, 0, null));
     }
