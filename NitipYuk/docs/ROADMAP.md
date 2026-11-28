@@ -44,7 +44,13 @@ Actual JavaFX scene screenshots are 1582×943 at the available Windows 125% outp
 
 ### WP-05 local checkpoint commit (not pushed)
 
-WP-05 implementation and evidence-backed docs form a local checkpoint; generated targets, ignored evidence/SQLite data, restricted assets and secrets were excluded. No push or remote configuration change. Continue with WP-06 only after this checkpoint.
+WP-05 implementation and evidence-backed docs form a local checkpoint; generated targets, ignored evidence/SQLite data, restricted assets and secrets were excluded. No push or remote configuration change.
+
+| Change | Local commit |
+|---|---|
+| WP-05 order-management implementation and checkpoint evidence | `f1571f0` |
+
+Continue with WP-06 only after this checkpoint.
 
 ## Active task: WP-00 detailed checklist
 - [x] **PASS** — Read the canonical package and inspect Git, the toolchain, and prior coursework. `git rev-parse --show-toplevel` found the parent Git root on unborn `main`. `java -version` found Oracle Java 8u461 on `PATH`. The original `JAVA_HOME` pointed to Temurin 21.0.12.1+1. Maven reports Windows 11 x64. Sibling `Tugas 3` contains the separate ByteBox JavaFX coursework.
