@@ -4,9 +4,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** Bounded, in-memory sessions bound to sockets; reconnects require fresh authentication. */
@@ -15,6 +17,7 @@ public final class SessionRegistry {
     private final int maximumSessions;
     private final Clock clock;
     private final Map<UUID, Session> byConnection = new HashMap<>();
+    private final Set<UUID> liveConnections = new HashSet<>();
 
     public SessionRegistry(Duration lifetime, int maximumSessions, Clock clock) {
         this.lifetime = Objects.requireNonNull(lifetime, "lifetime");
@@ -28,7 +31,7 @@ public final class SessionRegistry {
         this.maximumSessions = maximumSessions;
     }
 
-    public synchronized Session issue(UUID connectionId, UUID actorId) {
+    synchronized Session issue(UUID connectionId, UUID actorId) {
         Objects.requireNonNull(connectionId, "connectionId");
         Objects.requireNonNull(actorId, "actorId");
         purgeExpired(clock.instant());
@@ -38,6 +41,28 @@ public final class SessionRegistry {
         Session session = new Session(connectionId, actorId, clock.instant().plus(lifetime));
         byConnection.put(connectionId, session);
         return session;
+    }
+
+    public synchronized void openConnection(UUID connectionId) {
+        Objects.requireNonNull(connectionId, "connectionId");
+        if (!liveConnections.contains(connectionId) && liveConnections.size() >= maximumSessions) {
+            throw new CapacityExceededException("The active connection limit has been reached");
+        }
+        liveConnections.add(connectionId);
+    }
+
+    /** Checks liveness and installs the session under the same monitor used by disconnect. */
+    public synchronized Optional<Session> issueForLiveConnection(UUID connectionId, UUID actorId) {
+        Objects.requireNonNull(connectionId, "connectionId");
+        return liveConnections.contains(connectionId)
+                ? Optional.of(issue(connectionId, actorId))
+                : Optional.empty();
+    }
+
+    public synchronized void disconnect(UUID connectionId) {
+        Objects.requireNonNull(connectionId, "connectionId");
+        liveConnections.remove(connectionId);
+        byConnection.remove(connectionId);
     }
 
     public synchronized Optional<Session> find(UUID connectionId) {

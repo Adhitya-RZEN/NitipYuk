@@ -39,8 +39,8 @@ public record TcpServerConfig(
                 || maxOutboundBytes < 1 || maxOutboundBytes > 64L * 1024 * 1024) {
             throw new IllegalArgumentException("Outbound queue bounds must be within safe limits");
         }
-        if (!bindAddress.isLoopbackAddress()
-                && !bindAddress.isSiteLocalAddress() && !bindAddress.isLinkLocalAddress()) {
+        if (!bindAddress.isLoopbackAddress() && !bindAddress.isSiteLocalAddress()
+                && !bindAddress.isLinkLocalAddress() && !isUniqueLocalIpv6(bindAddress)) {
             throw new IllegalArgumentException("Bind address must be loopback or a private/local address");
         }
     }
@@ -62,6 +62,11 @@ public record TcpServerConfig(
         if (duration.isZero() || duration.isNegative()) {
             throw new IllegalArgumentException(name + " must be positive");
         }
+    }
+
+    private static boolean isUniqueLocalIpv6(InetAddress address) {
+        byte[] bytes = address.getAddress();
+        return bytes.length == 16 && (bytes[0] & 0xff & 0xfe) == 0xfc;
     }
 
     private static int checkedMillis(Duration duration, String name) {

@@ -1,0 +1,604 @@
+package id.nitipyuk.client.ui.auth;
+
+import id.nitipyuk.client.auth.AuthInput;
+import id.nitipyuk.client.auth.AuthenticationService;
+import id.nitipyuk.client.auth.AuthenticationService.Connection;
+import id.nitipyuk.client.auth.ServerEndpoint;
+import id.nitipyuk.client.auth.SessionEpoch;
+import id.nitipyuk.client.network.TcpClientConfig;
+import id.nitipyuk.client.ui.IconGlyph;
+import id.nitipyuk.client.ui.brand.BrandSvgView;
+import id.nitipyuk.shared.auth.UserProfile;
+import id.nitipyuk.shared.protocol.ProtocolErrorCode;
+import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
+import javafx.css.PseudoClass;
+import javafx.fxml.FXML;
+import javafx.geometry.Pos;
+import javafx.scene.AccessibleAttribute;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.ContentDisplay;
+import javafx.scene.control.Label;
+import javafx.scene.control.PasswordField;
+import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+
+/** Owns guest and authenticated navigation. UI state is accessed only on the JavaFX application thread. */
+public final class AuthenticationController implements AutoCloseable {
+    private static final PseudoClass INVALID = PseudoClass.getPseudoClass("invalid");
+    private static final PseudoClass ERROR = PseudoClass.getPseudoClass("error");
+    private static final PseudoClass CONNECTED = PseudoClass.getPseudoClass("connected");
+    private static final PseudoClass PENDING = PseudoClass.getPseudoClass("pending");
+    private static final String CONNECTION_ERROR = "Tidak dapat terhubung ke server. Periksa koneksi dan coba lagi.";
+    private static final String CONNECTION_LOST = "Koneksi terputus. Hubungkan kembali, lalu masuk lagi.";
+    private static final String REGISTRATION_UNKNOWN = "Belum dapat memastikan akun tersimpan. Setelah terhubung, "
+            + "coba masuk dengan akun tersebut. Jika tidak berhasil, coba daftar kembali.";
+    private static final String EDIT_UNKNOWN = "Belum dapat memastikan perubahan tersimpan. Setelah terhubung, "
+            + "masuk kembali dan periksa profil.";
+
+    @FXML private HBox guestHeader, messageBar;
+    @FXML private StackPane guestBrand, sidebarBrand;
+    @FXML private ScrollPane guestScroll;
+    @FXML private VBox guestCard, connectPane, loginPane, registerPane, guestMessageSlot;
+    @FXML private BorderPane accountShell;
+    @FXML private VBox sidebar, accountContent, homePane, profilePane, accountMessageSlot;
+    @FXML private TextField serverAddress, serverPort, loginUsername, registerDisplayName, registerUsername;
+    @FXML private PasswordField loginPassword, registerPassword;
+    @FXML private TextField profileDisplayName;
+    @FXML private Button connectButton, loginButton, registerButton, changeServerButton;
+    @FXML private Button homeNav, profileNav, logoutButton, saveProfileButton, refreshProfileButton;
+    @FXML private Label accountPageTitle, welcomeText, profileUsername, flowMessage, connectionStatus, activityText;
+    @FXML private Region statusDot;
+    @FXML private ProgressIndicator loadingIndicator;
+    private final AuthenticationService service;
+    private final SessionEpoch epoch = new SessionEpoch();
+    private Connection connection;
+    private UserProfile profile;
+    private Page page = Page.CONNECT;
+    private Work pending;
+    private boolean closed;
+    private Runnable screenChanged = () -> { };
+
+    public AuthenticationController() {
+        this(new AuthenticationService(TcpClientConfig.defaults()));
+    }
+
+    AuthenticationController(AuthenticationService service) {
+        this.service = service;
+    }
+
+    @FXML
+    private void initialize() throws IOException {
+        guestCard.setMaxHeight(Region.USE_PREF_SIZE);
+        guestBrand.getChildren().setAll(new BrandSvgView(BrandSvgView.PRIMARY_WORDMARK, 160, 49));
+        BrandSvgView wordmark = new BrandSvgView(BrandSvgView.PRIMARY_WORDMARK, 202, 60);
+        BrandSvgView icon = new BrandSvgView(BrandSvgView.APP_ICON, 44, 44);
+        sidebarBrand.getChildren().setAll(wordmark, icon);
+
+        navigationIcon(homeNav, "Beranda", "home");
+        navigationIcon(profileNav, "Profil", "settings");
+        navigationIcon(logoutButton, "Keluar", "arrow-right");
+        accountShell.widthProperty().addListener((source, old, width) ->
+                setCompact(width.doubleValue() < 1120, wordmark, icon));
+
+        connectPane.disableProperty().bind(loadingIndicator.visibleProperty());
+        loginPane.disableProperty().bind(loadingIndicator.visibleProperty());
+        registerPane.disableProperty().bind(loadingIndicator.visibleProperty());
+        accountContent.disableProperty().bind(loadingIndicator.visibleProperty());
+        homeNav.disableProperty().bind(loadingIndicator.visibleProperty());
+        profileNav.disableProperty().bind(loadingIndicator.visibleProperty());
+
+        for (TextField field : List.of(serverAddress, serverPort, loginUsername, loginPassword, registerDisplayName,
+                registerUsername, registerPassword, profileDisplayName)) {
+            field.textProperty().addListener((source, old, newValue) -> {
+                field.pseudoClassStateChanged(INVALID, false);
+                field.setAccessibleHelp(null);
+            });
+        }
+        bindDefault(connectButton, connectPane);
+        bindDefault(loginButton, loginPane);
+        bindDefault(registerButton, registerPane);
+        bindDefault(saveProfileButton, profilePane);
+        show(Page.CONNECT);
+    }
+
+    void requestInitialFocus() {
+        focus(serverAddress);
+    }
+
+    void onScreenChange(Runnable handler) {
+        screenChanged = handler;
+    }
+
+    boolean passwordEntered() {
+        return !loginPassword.getText().isEmpty() || !registerPassword.getText().isEmpty();
+    }
+
+    String captureState() {
+        String stage = page.name().toLowerCase(Locale.ROOT);
+        return pending == null ? stage : stage + "-" + pending.name().toLowerCase(Locale.ROOT);
+    }
+
+    @FXML
+    private void connect() {
+        if (pending != null || page != Page.CONNECT) {
+            return;
+        }
+        ServerEndpoint endpoint;
+        try {
+            endpoint = ServerEndpoint.parse(serverAddress.getText(), serverPort.getText());
+        } catch (IllegalArgumentException error) {
+            invalid(error.getMessage().startsWith("Masukkan port") ? serverPort : serverAddress, error.getMessage());
+            return;
+        }
+        long submitted = start(Work.CONNECT);
+        complete(submitted, service.connect(endpoint), (opened, failure) -> {
+            finish();
+            if (failure != null) {
+                message(CONNECTION_ERROR, true);
+                focus(serverAddress);
+                return;
+            }
+            connection = opened;
+            opened.termination().whenComplete((ignored, reason) -> Platform.runLater(() -> {
+                if (!closed && connection == opened) {
+                    loseConnection();
+                }
+            }));
+            show(Page.LOGIN);
+            focus(loginUsername);
+        });
+    }
+
+    @FXML
+    private void showRegistration() {
+        if (pending == null && connection != null && page == Page.LOGIN) {
+            epoch.advance();
+            loginPassword.clear();
+            clearMessage();
+            show(Page.REGISTER);
+            focus(registerDisplayName);
+        }
+    }
+
+    @FXML
+    private void showLogin() {
+        if (pending == null && connection != null && page == Page.REGISTER) {
+            epoch.advance();
+            registerPassword.clear();
+            clearMessage();
+            show(Page.LOGIN);
+            focus(loginUsername);
+        }
+    }
+
+    @FXML
+    private void register() {
+        if (pending != null || connection == null || page != Page.REGISTER) {
+            return;
+        }
+        String password = registerPassword.getText();
+        registerPassword.clear();
+        String displayName = validate(registerDisplayName, AuthInput::displayName);
+        String username = displayName == null ? null : validate(registerUsername, AuthInput::username);
+        if (username == null || !validatePassword(registerPassword, password)) {
+            return;
+        }
+        long submitted = start(Work.REGISTER);
+        complete(submitted, connection.register(username, displayName, password), (created, failure) -> {
+            if (failure != null) {
+                ProtocolErrorCode code = code(failure);
+                if (code == ProtocolErrorCode.USERNAME_TAKEN) {
+                    finish();
+                    message("Username sudah digunakan. Jika ini akunmu, pilih Masuk.", true);
+                    focus(registerUsername);
+                } else if (definiteAuthRejection(code)) {
+                    finish();
+                    message(rejectionMessage(code), true);
+                    focus(registerPassword);
+                } else {
+                    loseConnection();
+                }
+                return;
+            }
+            finish();
+            registerDisplayName.clear();
+            registerUsername.clear();
+            loginUsername.setText(created.username());
+            show(Page.LOGIN);
+            message("Akun berhasil dibuat. Masuk dengan password yang baru kamu daftarkan.", false);
+            focus(loginPassword);
+        });
+    }
+
+    @FXML
+    private void login() {
+        if (pending != null || connection == null || page != Page.LOGIN) {
+            return;
+        }
+        String password = loginPassword.getText();
+        loginPassword.clear();
+        String username = validate(loginUsername, AuthInput::username);
+        if (username == null || !validatePassword(loginPassword, password)) {
+            return;
+        }
+        Connection opened = connection;
+        long submitted = start(Work.LOGIN);
+        complete(submitted, opened.login(username, password), (authenticated, failure) -> {
+            if (failure != null) {
+                ProtocolErrorCode code = code(failure);
+                if (definiteAuthRejection(code) || code == ProtocolErrorCode.INVALID_CREDENTIALS) {
+                    finish();
+                    message(code == ProtocolErrorCode.INVALID_CREDENTIALS
+                            ? "Username atau password tidak sesuai." : rejectionMessage(code), true);
+                    focus(loginPassword);
+                } else {
+                    loseConnection();
+                }
+                return;
+            }
+            // Only the active connection can refresh a successful login into the authenticated workspace.
+            pending = Work.SYNC;
+            renderStatus();
+            complete(submitted, opened.getProfile(), (canonical, refreshFailure) -> {
+                if (refreshFailure != null || !sameIdentity(authenticated, canonical)) {
+                    loseConnection();
+                    return;
+                }
+                finish();
+                setProfile(canonical);
+                show(Page.HOME);
+                focus(homeNav);
+            });
+        });
+    }
+
+    @FXML
+    private void openHome() {
+        if (profile != null && pending == null && page != Page.HOME) {
+            epoch.advance();
+            clearMessage();
+            show(Page.HOME);
+            focus(homeNav);
+        }
+    }
+
+    @FXML
+    private void openProfile() {
+        if (profile != null && pending == null) {
+            show(Page.PROFILE);
+            profileDisplayName.setText(profile.displayName());
+            refreshProfile();
+        }
+    }
+
+    @FXML
+    private void refreshProfile() {
+        if (profile != null && pending == null && page == Page.PROFILE) {
+            profileRequest(Work.PROFILE_READ, connection.getProfile());
+        }
+    }
+
+    @FXML
+    private void saveProfile() {
+        if (profile != null && pending == null && page == Page.PROFILE) {
+            String displayName = validate(profileDisplayName, AuthInput::displayName);
+            if (displayName != null) {
+                profileRequest(Work.PROFILE_SAVE, connection.updateProfile(displayName));
+            }
+        }
+    }
+
+    private void profileRequest(Work work, CompletableFuture<UserProfile> request) {
+        UserProfile expected = profile;
+        long submitted = start(work);
+        complete(submitted, request, (canonical, failure) -> {
+            if (failure != null) {
+                ProtocolErrorCode code = code(failure);
+                if (code == ProtocolErrorCode.AUTH_REQUIRED
+                        || code == null || code == ProtocolErrorCode.INTERNAL_ERROR) {
+                    loseConnection();
+                } else {
+                    finish();
+                    message(rejectionMessage(code), true);
+                    focus(profileDisplayName);
+                }
+                return;
+            }
+            if (!sameIdentity(expected, canonical)) {
+                loseConnection();
+                return;
+            }
+            finish();
+            setProfile(canonical);
+            if (work == Work.PROFILE_SAVE) {
+                message("Perubahan profil tersimpan.", false);
+            }
+            focus(profileDisplayName);
+        });
+    }
+
+    @FXML
+    private void logout() {
+        if (connection == null || profile == null) {
+            return;
+        }
+        Connection opened = connection;
+        clearIdentity();
+        long submitted = start(Work.LOGOUT);
+        show(Page.LOGIN);
+        complete(submitted, opened.logout(), (ignored, failure) -> {
+            if (failure != null) {
+                loseConnection();
+                return;
+            }
+            finish();
+            message("Kamu sudah keluar dari akun.", false);
+            focus(loginUsername);
+        });
+    }
+
+    @FXML
+    private void changeServer() {
+        if (pending == Work.REGISTER || pending == Work.PROFILE_SAVE) {
+            loseConnection();
+        } else {
+            disconnect(null, false);
+        }
+    }
+
+    private long start(Work work) {
+        long submitted = epoch.advance();
+        clearMessage();
+        pending = work;
+        renderStatus();
+        return submitted;
+    }
+
+    private void finish() {
+        pending = null;
+        renderStatus();
+    }
+
+    private <T> void complete(long submitted, CompletableFuture<T> future, BiConsumer<T, Throwable> callback) {
+        future.whenComplete((result, failure) -> Platform.runLater(() -> {
+            if (!closed && epoch.accepts(submitted)) {
+                callback.accept(result, failure);
+            } else if (result instanceof Connection stale) {
+                stale.disconnect();
+            }
+        }));
+    }
+
+    private void loseConnection() {
+        String text = pending == Work.REGISTER ? REGISTRATION_UNKNOWN
+                : pending == Work.PROFILE_SAVE ? EDIT_UNKNOWN : CONNECTION_LOST;
+        disconnect(text, true);
+    }
+
+    private void disconnect(String text, boolean error) {
+        epoch.advance();
+        Connection old = connection;
+        connection = null;
+        pending = null;
+        clearIdentity();
+        loginPassword.clear();
+        registerPassword.clear();
+        if (old != null) {
+            old.disconnect();
+        }
+        show(Page.CONNECT);
+        clearMessage();
+        if (text != null) {
+            message(text, error);
+        }
+        focus(serverAddress);
+    }
+
+    private void show(Page next) {
+        page = next;
+        boolean account = next == Page.HOME || next == Page.PROFILE;
+        manage(guestHeader, !account);
+        manage(guestScroll, !account);
+        manage(connectPane, next == Page.CONNECT);
+        manage(loginPane, next == Page.LOGIN);
+        manage(registerPane, next == Page.REGISTER);
+        manage(changeServerButton, next == Page.LOGIN || next == Page.REGISTER);
+        manage(accountShell, account);
+        manage(homePane, next == Page.HOME);
+        manage(profilePane, next == Page.PROFILE);
+        guestMessageSlot.getChildren().remove(messageBar);
+        accountMessageSlot.getChildren().remove(messageBar);
+        (account ? accountMessageSlot : guestMessageSlot).getChildren().add(messageBar);
+        manage(messageBar.getParent(), messageBar.isVisible());
+        accountPageTitle.setText(next == Page.PROFILE ? "Profil" : "Beranda");
+        select(homeNav, next == Page.HOME);
+        select(profileNav, next == Page.PROFILE);
+        renderStatus();
+        screenChanged.run();
+    }
+
+    private void renderStatus() {
+        manage(loadingIndicator, pending != null);
+        manage(activityText, pending != null);
+        activityText.setText(pending == null ? "" : pending.label);
+        boolean ready = profile != null && pending != Work.LOGOUT;
+        statusDot.pseudoClassStateChanged(CONNECTED, ready);
+        statusDot.pseudoClassStateChanged(PENDING, pending != null && !ready);
+        connectionStatus.setText(ready ? "Terhubung" : pending == Work.CONNECT ? "Menghubungkan"
+                : connection != null ? "Perlu masuk" : "Belum terhubung");
+    }
+
+    private void setProfile(UserProfile canonical) {
+        profile = canonical;
+        profileUsername.setText(canonical.username());
+        profileDisplayName.setText(canonical.displayName());
+        welcomeText.setText("Selamat datang, " + canonical.displayName() + ".");
+    }
+
+    private void clearIdentity() {
+        profile = null;
+        profileUsername.setText("");
+        profileDisplayName.clear();
+        welcomeText.setText("");
+    }
+
+    private void clearMessage() {
+        message("", false);
+    }
+
+    private void message(String text, boolean error) {
+        flowMessage.setText(text);
+        flowMessage.setAccessibleText(text);
+        flowMessage.notifyAccessibleAttributeChanged(AccessibleAttribute.TEXT);
+        messageBar.pseudoClassStateChanged(ERROR, error);
+        manage(messageBar, !text.isEmpty());
+        manage(messageBar.getParent(), !text.isEmpty());
+    }
+
+    private String validate(TextField field, Function<String, String> validator) {
+        try {
+            return validator.apply(field.getText());
+        } catch (IllegalArgumentException error) {
+            invalid(field, error.getMessage());
+            return null;
+        }
+    }
+
+    private boolean validatePassword(PasswordField field, String password) {
+        try {
+            AuthInput.validatePassword(password);
+            return true;
+        } catch (IllegalArgumentException error) {
+            invalid(field, error.getMessage());
+            return false;
+        }
+    }
+
+    private void invalid(TextField field, String detail) {
+        field.pseudoClassStateChanged(INVALID, true);
+        field.setAccessibleHelp(detail);
+        message(field.getAccessibleText() + ": " + detail, true);
+        focus(field);
+    }
+
+    private void focus(Node node) {
+        long submitted = epoch.current();
+        Platform.runLater(() -> {
+            if (!closed && epoch.accepts(submitted) && node.isVisible() && !node.isDisabled()) {
+                node.requestFocus();
+            }
+        });
+    }
+
+    private static void bindDefault(Button button, Node pane) {
+        button.defaultButtonProperty().bind(Bindings.and(pane.visibleProperty(), button.disabledProperty().not()));
+    }
+
+    private static void navigationIcon(Button button, String text, String glyph) {
+        button.setAccessibleText(text);
+        button.setTooltip(new Tooltip(text));
+        button.setGraphic(new IconGlyph(glyph, "#586379"));
+    }
+
+    private static void select(Button button, boolean selected) {
+        button.getStyleClass().remove("active");
+        if (selected) {
+            button.getStyleClass().add("active");
+        }
+        ((IconGlyph) button.getGraphic()).setColor(selected ? "#3C30BD" : "#586379");
+    }
+
+    private void setCompact(boolean compact, BrandSvgView wordmark, BrandSvgView icon) {
+        double width = compact ? 72 : 240;
+        sidebar.setMinWidth(width);
+        sidebar.setPrefWidth(width);
+        sidebar.setMaxWidth(width);
+        sidebar.getStyleClass().remove("compact");
+        if (compact) {
+            sidebar.getStyleClass().add("compact");
+        }
+        manage(wordmark, !compact);
+        manage(icon, compact);
+        for (Button nav : List.of(homeNav, profileNav, logoutButton)) {
+            nav.setContentDisplay(compact ? ContentDisplay.GRAPHIC_ONLY : ContentDisplay.LEFT);
+            nav.setAlignment(compact ? Pos.CENTER : Pos.CENTER_LEFT);
+        }
+        accountContent.getStyleClass().remove("compact-page");
+        if (compact) {
+            accountContent.getStyleClass().add("compact-page");
+        }
+    }
+
+    private static void manage(Node node, boolean active) {
+        node.setManaged(active);
+        node.setVisible(active);
+    }
+
+    private static boolean sameIdentity(UserProfile expected, UserProfile response) {
+        return response != null && expected.id().equals(response.id()) && expected.username().equals(response.username());
+    }
+
+    private static ProtocolErrorCode code(Throwable failure) {
+        Throwable cause = failure;
+        while (cause instanceof CompletionException && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause instanceof AuthenticationService.Rejected rejected ? rejected.code() : null;
+    }
+
+    private static boolean definiteAuthRejection(ProtocolErrorCode code) {
+        return code == ProtocolErrorCode.INVALID_REQUEST || code == ProtocolErrorCode.AUTH_RATE_LIMITED
+                || code == ProtocolErrorCode.SERVER_BUSY;
+    }
+
+    private static String rejectionMessage(ProtocolErrorCode code) {
+        return code == ProtocolErrorCode.AUTH_RATE_LIMITED ? "Terlalu banyak percobaan. Tunggu sebentar, lalu coba lagi."
+                : code == ProtocolErrorCode.SERVER_BUSY ? "Server sedang sibuk. Coba lagi sebentar lagi."
+                : "Server menolak permintaan. Periksa isian dan coba lagi.";
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        epoch.advance();
+        connection = null;
+        loginPassword.clear();
+        registerPassword.clear();
+        clearIdentity();
+        service.close();
+    }
+
+    private enum Page { CONNECT, LOGIN, REGISTER, HOME, PROFILE }
+
+    private enum Work {
+        CONNECT("Mencoba terhubung ke server…"),
+        REGISTER("Mendaftarkan akun…"),
+        LOGIN("Memeriksa username dan password…"),
+        SYNC("Memuat profil…"),
+        PROFILE_READ("Memuat profil…"),
+        PROFILE_SAVE("Menyimpan perubahan profil…"),
+        LOGOUT("Mengakhiri sesi…");
+
+        private final String label;
+
+        Work(String label) {
+            this.label = label;
+        }
+    }
+}

@@ -11,7 +11,7 @@
     <artifactId>client</artifactId>
 
     <properties>
-        <javafx.mainClass>id.nitipyuk.client.SmokeApplication</javafx.mainClass>
+        <javafx.mainClass>id.nitipyuk.client.ui.auth.AuthenticationApplication</javafx.mainClass>
     </properties>
 
     <dependencies>

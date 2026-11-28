@@ -23,7 +23,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
@@ -119,16 +118,26 @@ public final class TcpServer implements AutoCloseable {
                 socket.setTcpNoDelay(true);
                 socket.setKeepAlive(true);
                 socket.setSoTimeout(TcpServerConfig.millis(config.idleReadTimeout(), "idleReadTimeout"));
-                if (!permits.tryAcquire()) {
+                Session session = new Session(socket);
+                boolean admitted;
+                synchronized (lifecycleLock) {
+                    admitted = !closed.get() && permits.tryAcquire();
+                    if (admitted) {
+                        sessions.add(session);
+                    }
+                }
+                if (!admitted) {
                     closeQuietly(socket);
+                    if (closed.get()) {
+                        return;
+                    }
                     continue;
                 }
-                Session session = new Session(socket);
-                sessions.add(session);
                 try {
                     session.start();
-                } catch (RejectedExecutionException exception) {
+                } catch (RuntimeException exception) {
                     session.close();
+                    throw exception;
                 }
             } catch (SocketException exception) {
                 if (!closed.get()) {
@@ -240,18 +249,27 @@ public final class TcpServer implements AutoCloseable {
         private final String id = UUID.randomUUID().toString();
         private final ArrayBlockingQueue<OutboundFrame> outbound = new ArrayBlockingQueue<>(config.maxOutboundMessages());
         private final Object outboundLock = new Object();
+        private final Object handlerLifecycleLock = new Object();
         private final AtomicLong queuedBytes = new AtomicLong();
         private final AtomicBoolean sessionClosed = new AtomicBoolean();
         private final AtomicBoolean closeAfterFlush = new AtomicBoolean();
         private volatile Thread readerThread;
         private volatile Thread writerThread;
         private volatile boolean helloComplete;
+        private boolean handlerOpened;
 
         private Session(Socket socket) {
             this.socket = socket;
         }
 
         private void start() {
+            synchronized (handlerLifecycleLock) {
+                if (sessionClosed.get()) {
+                    return;
+                }
+                handlerOpened = true;
+                requestHandler.connectionOpened(id);
+            }
             writers.execute(this::writeLoop);
             readers.execute(this::readLoop);
         }
@@ -329,14 +347,23 @@ public final class TcpServer implements AutoCloseable {
             } else if (!allowedActions.contains(action)) {
                 respondFailure(request, ProtocolErrorCode.INVALID_REQUEST, "Action is not enabled.", false);
             } else {
-                try {
-                    JsonObject result = Objects.requireNonNull(requestHandler.handle(id, request),
-                            "Request handler returned null");
-                    enqueue(ProtocolEnvelope.success(request.requestId(), action, result));
-                } catch (Exception exception) {
-                    logDisconnect("request handler failed");
-                    respondFailure(request, ProtocolErrorCode.INTERNAL_ERROR, "The request could not be completed.", false);
-                }
+                dispatchRequest(request);
+            }
+        }
+
+        private void dispatchRequest(ProtocolEnvelope request) {
+            if (sessionClosed.get()) {
+                return;
+            }
+            try {
+                JsonObject result = Objects.requireNonNull(requestHandler.handle(id, request),
+                        "Request handler returned null");
+                enqueue(ProtocolEnvelope.success(request.requestId(), request.action(), result));
+            } catch (TcpRequestException rejection) {
+                enqueue(ProtocolEnvelope.failure(request.requestId(), request.action(), rejection.error()));
+            } catch (Exception exception) {
+                logDisconnect("request handler failed");
+                respondFailure(request, ProtocolErrorCode.INTERNAL_ERROR, "The request could not be completed.", false);
             }
         }
 
@@ -407,6 +434,15 @@ public final class TcpServer implements AutoCloseable {
         public void close() {
             if (!sessionClosed.compareAndSet(false, true)) {
                 return;
+            }
+            synchronized (handlerLifecycleLock) {
+                if (handlerOpened) {
+                    try {
+                        requestHandler.connectionClosed(id);
+                    } catch (RuntimeException exception) {
+                        logDisconnect("connection cleanup failed");
+                    }
+                }
             }
             closeQuietly(socket);
             synchronized (outboundLock) {

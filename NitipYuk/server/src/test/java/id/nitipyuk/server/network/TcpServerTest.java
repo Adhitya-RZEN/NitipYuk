@@ -14,16 +14,19 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
@@ -278,6 +281,72 @@ class TcpServerTest {
     }
 
     @Test
+    void concurrentAdmissionAndShutdownCloseEveryConnectedSocket() throws Exception {
+        for (int iteration = 0; iteration < 4; iteration++) {
+            TcpServer server = startServer(8, Duration.ofSeconds(1), Set.of(), (session, request) -> new JsonObject());
+            var connected = Collections.synchronizedList(new ArrayList<Socket>());
+            var connectors = Executors.newFixedThreadPool(24);
+            var attempts = new ArrayList<java.util.concurrent.Future<?>>(24);
+            var launch = new CountDownLatch(1);
+            Socket anchor = new Socket();
+            try {
+                int port = server.localPort();
+                anchor.setSoTimeout(1000);
+                anchor.connect(new InetSocketAddress(LOOPBACK, port), 1000);
+                await(() -> server.activeSessionCount() == 1, Duration.ofSeconds(2));
+
+                CountDownLatch ready = new CountDownLatch(24);
+                for (int index = 0; index < 24; index++) {
+                    attempts.add(connectors.submit(() -> {
+                        Socket socket = new Socket();
+                        try {
+                            socket.setSoTimeout(1000);
+                            ready.countDown();
+                            assertTrue(launch.await(2, TimeUnit.SECONDS));
+                            socket.connect(new InetSocketAddress(LOOPBACK, port), 1000);
+                            connected.add(socket);
+                        } catch (IOException expectedWhenShutdownWins) {
+                            closeQuietly(socket);
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            closeQuietly(socket);
+                        }
+                    }));
+                }
+                assertTrue(ready.await(2, TimeUnit.SECONDS));
+                launch.countDown();
+                await(() -> server.activeSessionCount() >= 2, Duration.ofSeconds(2));
+                server.close();
+                for (var attempt : attempts) {
+                    attempt.get(3, TimeUnit.SECONDS);
+                }
+                for (Socket socket : List.copyOf(connected)) {
+                    assertClosedByShutdown(socket);
+                }
+                assertClosedByShutdown(anchor);
+                assertEquals(0, server.activeSessionCount());
+            } finally {
+                launch.countDown();
+                server.close();
+                connectors.shutdownNow();
+                connectors.awaitTermination(3, TimeUnit.SECONDS);
+                closeQuietly(anchor);
+                for (Socket socket : List.copyOf(connected)) {
+                    closeQuietly(socket);
+                }
+            }
+        }
+    }
+
+    private static void assertClosedByShutdown(Socket socket) throws IOException {
+        try {
+            assertEquals(-1, socket.getInputStream().read(), "accepted client remained open after shutdown");
+        } catch (SocketException resetByListenerShutdown) {
+            // The kernel may reset a connection that was queued but never admitted.
+        }
+    }
+
+    @Test
     void rejectsNonPrivateListenerBinding() {
         assertThrows(IllegalArgumentException.class, () -> new TcpServerConfig(
                 InetAddress.getByAddress(new byte[] {8, 8, 8, 8}), 5050, 1,
@@ -291,6 +360,14 @@ class TcpServerTest {
                 actions, handler);
         server.start();
         return server;
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // The test is already closing this socket after an expected connection race.
+        }
     }
 
     private static ProtocolEnvelope request(String action, JsonObject payload) {

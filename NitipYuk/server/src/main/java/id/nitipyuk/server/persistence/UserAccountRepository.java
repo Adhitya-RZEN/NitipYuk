@@ -35,6 +35,7 @@ public final class UserAccountRepository {
             try (PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO users(id, username_norm, display_name, password_hash, created_at_ms, updated_at_ms)
                     VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(username_norm) DO NOTHING
                     """)) {
                 statement.setString(1, id.toString());
                 statement.setString(2, normalizedUsername);
@@ -42,7 +43,9 @@ public final class UserAccountRepository {
                 statement.setString(4, passwordHash.encoded());
                 statement.setLong(5, timestamp);
                 statement.setLong(6, timestamp);
-                statement.executeUpdate();
+                if (statement.executeUpdate() == 0) {
+                    throw new UsernameTakenException();
+                }
             }
             return null;
         });
@@ -61,27 +64,56 @@ public final class UserAccountRepository {
                 if (!result.next()) {
                     return Optional.empty();
                 }
-                return Optional.of(new UserAccount(
-                        id,
-                        result.getString("username_norm"),
-                        result.getString("display_name"),
-                        Instant.ofEpochMilli(result.getLong("created_at_ms"))));
+                return Optional.of(readAccount(id, result));
             }
         }
     }
 
     public Optional<PasswordHash> findPasswordHash(String username) throws SQLException {
+        return findForLogin(username).map(LoginAccount::passwordHash);
+    }
+
+    public Optional<LoginAccount> findForLogin(String username) throws SQLException {
         String normalizedUsername = normalizeUsername(username);
         try (Connection connection = database.openConnection();
-                PreparedStatement statement = connection.prepareStatement(
-                        "SELECT password_hash FROM users WHERE username_norm = ?")) {
+                PreparedStatement statement = connection.prepareStatement("""
+                        SELECT id, username_norm, display_name, created_at_ms, password_hash
+                        FROM users WHERE username_norm = ?
+                        """)) {
             statement.setString(1, normalizedUsername);
             try (ResultSet result = statement.executeQuery()) {
-                return result.next()
-                        ? Optional.of(PasswordHash.fromEncoded(result.getString(1)))
-                        : Optional.empty();
+                if (!result.next()) {
+                    return Optional.empty();
+                }
+                UserAccount account = readAccount(UUID.fromString(result.getString("id")), result);
+                return Optional.of(new LoginAccount(account, PasswordHash.fromEncoded(result.getString("password_hash"))));
             }
         }
+    }
+
+    public Optional<UserAccount> updateDisplayName(UUID id, String displayName, Instant now) throws SQLException {
+        Objects.requireNonNull(id, "id");
+        String normalized = normalizeDisplayName(displayName);
+        long timestamp = epochMillis(now);
+        return writes.write(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE users SET display_name = ?, updated_at_ms = MAX(updated_at_ms, ?)
+                    WHERE id = ?
+                    RETURNING username_norm, display_name, created_at_ms
+                    """)) {
+                statement.setString(1, normalized);
+                statement.setLong(2, timestamp);
+                statement.setString(3, id.toString());
+                try (ResultSet result = statement.executeQuery()) {
+                    return result.next() ? Optional.of(readAccount(id, result)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    private static UserAccount readAccount(UUID id, ResultSet result) throws SQLException {
+        return new UserAccount(id, result.getString("username_norm"), result.getString("display_name"),
+                Instant.ofEpochMilli(result.getLong("created_at_ms")));
     }
 
     public static String normalizeUsername(String username) {
@@ -99,11 +131,11 @@ public final class UserAccountRepository {
         return normalized;
     }
 
-    private static String normalizeDisplayName(String displayName) {
+    public static String normalizeDisplayName(String displayName) {
         Objects.requireNonNull(displayName, "displayName");
         String normalized = Normalizer.normalize(displayName.strip(), Normalizer.Form.NFKC);
         int codePoints = normalized.codePointCount(0, normalized.length());
-        if (codePoints < 1 || codePoints > 80 || normalized.codePoints().anyMatch(Character::isISOControl)) {
+        if (normalized.isBlank() || codePoints > 80 || normalized.codePoints().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("Display name is outside the supported range");
         }
         return normalized;
@@ -115,5 +147,13 @@ public final class UserAccountRepository {
             throw new IllegalArgumentException("Timestamps must not precede the Unix epoch");
         }
         return millis;
+    }
+
+    public record LoginAccount(UserAccount user, PasswordHash passwordHash) { }
+
+    public static final class UsernameTakenException extends SQLException {
+        private UsernameTakenException() {
+            super("Username is already registered");
+        }
     }
 }

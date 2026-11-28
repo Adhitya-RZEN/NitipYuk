@@ -1,0 +1,113 @@
+.auth-stage {
+    -fx-padding: 24 18;
+}
+
+.auth-card {
+    -fx-padding: 26;
+    -fx-background-color: white;
+    -fx-background-radius: 16;
+    -fx-border-color: -color-border;
+    -fx-border-radius: 16;
+}
+
+.auth-label {
+    -fx-font-size: 14px;
+    -fx-font-weight: 600;
+    -fx-text-fill: -color-text;
+}
+
+.auth-input {
+    -fx-pref-height: 44;
+    -fx-min-height: 44;
+    -fx-background-color: #F9FAFC;
+    -fx-background-radius: 8;
+    -fx-border-color: #A5ADBC;
+    -fx-border-width: 1.5;
+    -fx-border-radius: 8;
+    -fx-padding: 9 12;
+    -fx-font-size: 14px;
+    -fx-text-fill: -color-text;
+    -fx-prompt-text-fill: -color-secondary;
+}
+
+.auth-input:focused {
+    -fx-border-color: -color-accent;
+    -fx-border-width: 2;
+    -fx-background-color: white;
+}
+
+.auth-input:invalid {
+    -fx-border-color: #B42318;
+}
+
+.auth-input:invalid:focused {
+    -fx-border-color: #B42318;
+    -fx-border-width: 2;
+}
+
+.auth-navigation {
+    -fx-padding: 18 0;
+}
+
+.auth-readonly {
+    -fx-text-fill: -color-secondary;
+    -fx-font-size: 14px;
+}
+
+.profile-actions {
+    -fx-padding: 6 0 0 0;
+}
+
+.auth-message {
+    -fx-padding: 11 14;
+    -fx-background-color: #EFEFFF;
+    -fx-background-radius: 8;
+}
+
+.auth-message .label {
+    -fx-font-size: 13px;
+    -fx-text-fill: #3C30BD;
+}
+
+.auth-message:error {
+    -fx-background-color: #FEF3F2;
+}
+
+.auth-message:error .label {
+    -fx-text-fill: #9A241B;
+}
+
+.auth-status-bar {
+    -fx-padding: 8 24;
+    -fx-min-height: 40px;
+    -fx-background-color: white;
+    -fx-border-color: -color-border transparent transparent;
+    -fx-border-width: 1px 0 0 0;
+}
+
+.auth-status-dot {
+    -fx-min-height: 8px;
+    -fx-max-height: 8px;
+    -fx-min-width: 8px;
+    -fx-max-width: 8px;
+    -fx-background-color: #657087;
+    -fx-background-radius: 4px;
+}
+
+.auth-status-dot:pending {
+    -fx-background-color: #665FE1;
+}
+
+.auth-status-dot:connected {
+    -fx-background-color: #157347;
+}
+
+.auth-status-label {
+    -fx-font-size: 13px;
+    -fx-font-weight: 700;
+    -fx-text-fill: -color-text;
+}
+
+#loadingIndicator {
+    -fx-progress-color: -color-purple;
+}
