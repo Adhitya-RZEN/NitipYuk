@@ -1,4 +1,4 @@
-# NitipYuk visual design v0.6
+# NitipYuk visual design v0.6.1
 
 ## Editorial community marketplace
 
@@ -6,28 +6,28 @@ The supplied Cosplay Asik home and catalog captures guide the current production
 
 ## Brand and tokens
 
-The production wordmark, monochrome mark and compact app icon are in \`client/src/main/resources/image/brand/\`. Only paint values changed. The renderer continues to load the same N-Bag paths, view boxes, rectangles and gradient coordinates. Byte-identical v0.4 files are archived in \`docs/design/brand-v0.4/\`.
+The production wordmark, monochrome mark and compact app icon are in `client/src/main/resources/image/brand/`. Only paint values changed. The renderer continues to load the same N-Bag paths, view boxes, rectangles and gradient coordinates. Byte-identical v0.4 files are archived in `docs/design/brand-v0.4/`.
 
 The Cosplay Asik source was unavailable in this workspace. The canvas, muted surface, rule, ink and rust values were sampled directly from the supplied home and catalog images.
 
 | Role | Color |
 |---|---|
-| Canvas | \`#FAF8F2\` |
-| Raised surface | \`#FFFEFA\` |
-| Muted surface | \`#EEEBE2\` |
-| Divider | \`#D1CCC1\` |
-| Control border | \`#AFA395\` |
-| Ink | \`#282525\` |
-| Secondary ink | \`#615B54\` |
-| Rust action | \`#A63E2C\` |
-| Pressed rust | \`#803020\` |
-| Selected tint | \`#F4E5DD\` |
-| Message | \`#3C5B65\` |
-| Receipt and success | \`#30634C\` |
-| Budget and attention | \`#815015\` |
-| Error | \`#A12E27\` |
+| Canvas | `#FAF8F2` |
+| Raised surface | `#FFFEFA` |
+| Muted surface | `#EEEBE2` |
+| Divider | `#D1CCC1` |
+| Control border | `#AFA395` |
+| Ink | `#282525` |
+| Secondary ink | `#615B54` |
+| Rust action | `#A63E2C` |
+| Pressed rust | `#803020` |
+| Selected tint | `#F4E5DD` |
+| Message | `#3C5B65` |
+| Receipt and success | `#30634C` |
+| Budget and attention | `#815015` |
+| Error | `#A12E27` |
 
-Plus Jakarta Sans remains the bundled typeface at weights 400, 500, 600 and 700. Outfit and Inter were considered. Licensed local copies were unavailable. The type scale uses a 49 px display headline (38 px compact), 34 px page titles, 17–23 px section titles and 13–15 px body text. Use the bundled OFL license under \`client/src/main/resources/fonts/plus-jakarta-sans/\`.
+Plus Jakarta Sans remains the bundled typeface at weights 400, 500, 600 and 700. Outfit and Inter were considered. Licensed local copies were unavailable. The type scale uses a 49 px display headline (38 px compact), 34 px page titles, 17–23 px section titles and 13–15 px body text. Use the bundled OFL license under `client/src/main/resources/fonts/plus-jakarta-sans/`.
 
 Normal text contrast for the sampled pairs is 14.31:1 for ink on canvas, 6.31:1 for secondary ink on canvas, 5.62:1 for secondary ink on the muted surface and 6.22:1 for the light primary button label on rust.
 
@@ -65,11 +65,15 @@ Requester: create → publish (confirmed by server) → monitor → confirm deli
 ## JavaFX layout and resources
 Use the production JavaFX BorderPane shell with a horizontal top navigation, responsive GridPane/FlowPane marketplace layout, flat order rows, split message pane, scrollable detail/forms, dialogs and reusable status/notice components. Keep FXML/controller/service separation. Resources are grouped under client/src/main/resources/id/nitipyuk/client/ui/, fonts/plus-jakarta-sans/, and image/brand/. Load the local fonts before applying JavaFX CSS. Use consistent, recognizable icons and no runtime remote assets. Avoid a custom UI framework and decorative animation. Keep navigation usable at 1280×800 and at compact widths; preserve visible search when it is available and keep all content scrollable. Verify the supported display sizes and scaling where available.
 
+## v0.6.1 polish
+
+Home’s open total covers all unexpired open marketplace offers. An owned offer carries the label “Titipanmu.” Explore searches the server list by title or purchase location, resets to the first page when a search is submitted, and hides pagination for a single page. Detail puts authorized actions and fulfillment progress immediately after the order header. Chat identifies the other participant with their name and initials, and places delivery feedback beside the composer. Profile uses the same initials treatment and separates academic information from the bio. Dates in the order editor use day/month/year, and budget labels describe the state in Indonesian.
+
 ## v0.6 production review
 
 The real JavaFX Stage walkthrough used three synthetic accounts with TCP on loopback and an isolated SQLite database. It exercised the account menu, private profile read/edit/save, relationship tabs, order creation and acceptance, chat, notification read state, budget approval and receipt transfer. The chat check asserted that the composer fit in its viewport at both sizes. The visual pass corrected an oversized conversation row, a clipped Send label and a receipt preview whose image exceeded the styled dialog width.
 
-Local captures are under \`client/evidence/v06/production/\`. The 1426×863 captures include \`v06-home-populated.png\`, \`v06-explore-wide.png\`, \`m4-chat-requester-wide.png\`, and \`post-qa-profile-wide.png\`. Compact examples are \`v06-explore-compact.png\` (796×723) and \`v06-chat-compact.png\` (796×663). The preceding revision's production captures are under \`client/evidence/post-qa-refinement/javafx-production/\`. The screenshots are JavaFX scene snapshots. Native traversal, 150% scaling and additional display setups were outside this pass.
+Local captures are under `client/evidence/v06/production/`. The 1426×863 captures include `v06-home-populated.png`, `v06-explore-wide.png`, `m4-chat-requester-wide.png`, and `post-qa-profile-wide.png`. Compact examples are `v06-explore-compact.png` (796×723) and `v06-chat-compact.png` (796×663). The preceding revision's production captures are under `client/evidence/post-qa-refinement/javafx-production/`. The screenshots are JavaFX scene snapshots. Native traversal, 150% scaling and additional display setups were outside this pass.
 
 ## Historical review evidence
 The original Brio, LONOS and Purple palette images were inspected directly. The preview-only entry point `id.nitipyuk.client.ui.DesignPreviewApplication` loads synthetic fixtures from the isolated `id.nitipyuk.client.ui.preview` package. It is visibly titled “Pratinjau desain”; the preview footer states that sample data is not saved. The smoke/production entry point does not import preview fixtures or show sample records. Launch the preview with the pinned Maven JavaFX plugin's `javafx:run` goal targeting `id.nitipyuk.client.ui.DesignPreviewApplication`.

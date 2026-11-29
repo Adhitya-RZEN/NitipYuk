@@ -12,6 +12,7 @@ import id.nitipyuk.client.order.OrderPage;
 import id.nitipyuk.client.order.PendingMutationRegistry;
 import id.nitipyuk.client.order.PendingOrderMutation;
 import id.nitipyuk.client.ui.IconGlyph;
+import id.nitipyuk.client.ui.ParticipantBadge;
 import id.nitipyuk.shared.auth.UserProfile;
 import id.nitipyuk.shared.order.OrderActions;
 import id.nitipyuk.shared.order.DashboardSummary;
@@ -80,7 +81,6 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -117,6 +117,7 @@ public final class MarketplaceController implements AutoCloseable {
     private final HBox activityRow = new HBox(9);
     private final ProgressIndicator loading = new ProgressIndicator();
     private final Label activity = new Label();
+    private String exploreQuery = "";
     private final DoubleProperty viewportHeight = new SimpleDoubleProperty(560);
     private final VBox screenBody = new VBox(16);
     private final Consumer<Presentation> presentationChanged;
@@ -236,6 +237,7 @@ public final class MarketplaceController implements AutoCloseable {
         endpoint = null;
         orders = null;
         selectedOrder = null;
+        exploreQuery = "";
         detailRequestId = null;
         detailNoticeToRestore = null;
         detailNoticeToRestoreIsError = false;
@@ -383,7 +385,7 @@ public final class MarketplaceController implements AutoCloseable {
         available.setId("dashboard-available-count");
         metricGrid.add(metricCard("Titipan yang saya minta", requested), 0, 0);
         metricGrid.add(metricCard("Titipan yang saya bantu", helped), 1, 0);
-        metricGrid.add(metricCard("Titipan tersedia", available), 2, 0);
+        metricGrid.add(metricCard("Titipan terbuka", available), 2, 0);
         GridPane lead = pairedSections(intro, metricGrid, 780, 55);
         lead.getStyleClass().add("editorial-lead");
         screenBody.getChildren().setAll(lead);
@@ -437,7 +439,29 @@ public final class MarketplaceController implements AutoCloseable {
         controls.setAlignment(Pos.BOTTOM_LEFT);
         GridPane lead = pairedSections(intro, controls, 690, 69);
         lead.getStyleClass().add("editorial-lead");
-        screenBody.getChildren().setAll(lead);
+        TextField search = new TextField(exploreQuery);
+        search.setId("exploreSearch");
+        search.setAccessibleText("Cari nama titipan atau lokasi");
+        search.setPromptText("Cari nama titipan atau lokasi");
+        search.setTextFormatter(new javafx.scene.control.TextFormatter<>(change ->
+                change.getControlNewText().codePointCount(0, change.getControlNewText().length()) <= 120
+                        ? change : null));
+        Runnable applySearch = () -> {
+            exploreQuery = search.getText().strip();
+            loadExplore(0);
+            Node field = screenBody.lookup("#exploreSearch");
+            if (field != null) field.requestFocus();
+        };
+        search.setOnAction(event -> applySearch.run());
+        HBox.setHgrow(search, Priority.ALWAYS);
+        HBox searchBar = new HBox(8, search, outlineButton("Cari", applySearch));
+        searchBar.setMaxWidth(580);
+        searchBar.setAlignment(Pos.CENTER_LEFT);
+        if (!exploreQuery.isBlank()) searchBar.getChildren().add(outlineButton("Hapus pencarian", () -> {
+            search.clear();
+            applySearch.run();
+        }));
+        screenBody.getChildren().setAll(lead, searchBar);
         GridPane cards = responsiveGrid(24, 20, 900, 545);
         screenBody.getChildren().add(cards);
         screenBody.getChildren().add(pageControls(() -> loadExplore(Math.max(0, pageIndex - 1)),
@@ -457,7 +481,7 @@ public final class MarketplaceController implements AutoCloseable {
         long session = sessionGeneration;
         long request = ++requestGeneration;
         setActivity("Memuat penawaran…");
-        orders.browse(page, PAGE_SIZE).whenComplete((result, failure) -> Platform.runLater(() -> {
+        orders.browse(page, PAGE_SIZE, exploreQuery).whenComplete((result, failure) -> Platform.runLater(() -> {
             if (!accepts(session, request)) {
                 return;
             }
@@ -471,8 +495,10 @@ public final class MarketplaceController implements AutoCloseable {
                 cards.getChildren().add(orderCard(item, () -> openDetail(item.id(), Screen.EXPLORE)));
             }
             if (result.items().isEmpty()) {
-                screenBody.getChildren().add(emptyState("Belum ada titipan tersedia",
-                        "Penawaran baru akan muncul di sini setelah dipublikasikan."));
+                screenBody.getChildren().add(emptyState(exploreQuery.isBlank()
+                                ? "Belum ada titipan tersedia" : "Tidak ada hasil",
+                        exploreQuery.isBlank() ? "Penawaran baru akan muncul di sini setelah dipublikasikan."
+                                : "Coba nama barang atau lokasi lain."));
             }
             pageIndex = result.page();
             updatePageControls(result);
@@ -601,19 +627,16 @@ public final class MarketplaceController implements AutoCloseable {
             addInlineNotice("Status belum diperbarui. Muat ulang sebelum melanjutkan.", true);
         }
 
+        Node actions = detailActions(order);
+        if (actions != null) screenBody.getChildren().add(actions);
+        if (order.runnerId() != null) screenBody.getChildren().add(fulfillmentProgress(order.status()));
+
         VBox information = detailInformation(order);
         VBox summary = new VBox(14);
         summary.getChildren().add(detailCostSummary(order));
         summary.getChildren().add(budgetPanel(order));
         summary.getChildren().add(receiptPanel(order));
-        Node actions = detailActions(order);
-        if (actions != null) {
-            summary.getChildren().add(actions);
-        }
         screenBody.getChildren().add(detailLayout(information, summary));
-        if (order.runnerId() != null) {
-            screenBody.getChildren().add(fulfillmentProgress(order.status()));
-        }
     }
 
     private VBox detailInformation(OrderSummary order) {
@@ -779,7 +802,15 @@ public final class MarketplaceController implements AutoCloseable {
             } else {
                 String state = safeString(request, "state", "UNKNOWN");
                 long amount = safeLong(request, "proposedBudgetMinor", -1);
-                Label status = new Label("Pengajuan " + state.toLowerCase(Locale.ROOT) + (amount >= 0 ? " · " + money(amount) : ""));
+                String stateText = switch (state) {
+                    case "PENDING" -> "Menunggu keputusan";
+                    case "APPROVED" -> "Disetujui";
+                    case "REJECTED" -> "Ditolak";
+                    case "CLEARED", "CANCELLED" -> "Ditutup";
+                    default -> "Status belum tersedia";
+                };
+                Label status = new Label(stateText + (amount >= 0 ? " · " + money(amount) : ""));
+                status.getStyleClass().add("editorial-kicker");
                 status.setWrapText(true);
                 panel.getChildren().add(status);
                 String proposer = safeString(request, "proposerDisplayName", "Peserta titipan");
@@ -1611,7 +1642,6 @@ public final class MarketplaceController implements AutoCloseable {
 
     private void renderMessages() {
         screenBody.getChildren().clear();
-        addNoticeAtTop();
 
         VBox conversations = new VBox(0);
         conversations.getStyleClass().add("message-order-list");
@@ -1654,15 +1684,15 @@ public final class MarketplaceController implements AutoCloseable {
         HBox pageHeader = new HBox(12);
         pageHeader.setAlignment(Pos.CENTER_LEFT);
         VBox context = new VBox(4);
-        Label title = new Label(selected.title());
+        String participant = messageParticipant(selected);
+        Label title = new Label(participant);
         title.setWrapText(true);
         title.getStyleClass().add("market-page-heading");
-        String participant = messageParticipant(selected);
-        Label identity = new Label(participant + " · " + statusLabel(selected.status()));
+        Label identity = new Label(selected.title() + " · " + statusLabel(selected.status()));
         identity.setWrapText(true);
         identity.getStyleClass().add("body-secondary");
         context.getChildren().addAll(title, identity);
-        pageHeader.getChildren().addAll(participantIcon(), context);
+        pageHeader.getChildren().addAll(new ParticipantBadge(participant), context);
         pageHeader.getStyleClass().add("conversation-heading");
         conversation.getChildren().add(pageHeader);
 
@@ -1693,7 +1723,11 @@ public final class MarketplaceController implements AutoCloseable {
             composer.setPromptText("Titipan selesai; pesan baru tidak tersedia.");
             composerActions.getChildren().remove(send);
         }
-        conversation.getChildren().addAll(scroll, composerActions);
+        composer.getStyleClass().add("chat-input");
+        VBox composerArea = new VBox(4, composerActions);
+        composerArea.setId("chatComposerArea");
+        conversation.getChildren().addAll(scroll, composerArea);
+        addNoticeAtTop();
         if (currentPendingMessage() != null && currentPendingMessage().orderId().equals(selected.id())) {
             PendingMessage pending = currentPendingMessage();
             VBox retry = new VBox(8);
@@ -1730,12 +1764,6 @@ public final class MarketplaceController implements AutoCloseable {
     private String messageParticipant(OrderListItem order) {
         return orders.actorId().equals(order.requesterId())
                 ? Objects.requireNonNullElse(order.runnerDisplayName(), "Runner") : order.requesterDisplayName();
-    }
-
-    private static Node participantIcon() {
-        StackPane avatar = new StackPane(new IconGlyph("user", "#8D3021"));
-        avatar.getStyleClass().add("participant-icon");
-        return avatar;
     }
 
     private static ScrollPane messageScroll(Node content) {
@@ -1789,7 +1817,7 @@ public final class MarketplaceController implements AutoCloseable {
                         orderTitle.setMinWidth(0);
                         orderTitle.getStyleClass().add("body-secondary");
                         content.getChildren().addAll(person, orderTitle);
-                        HBox row = new HBox(10, participantIcon(), content);
+                        HBox row = new HBox(10, new ParticipantBadge(participant), content);
                         row.setAlignment(Pos.CENTER_LEFT);
                         row.setFillHeight(false);
                         open.setGraphic(row);
@@ -1891,6 +1919,8 @@ public final class MarketplaceController implements AutoCloseable {
         Label timestamp = new Label(time <= 0 ? "" : LOCAL_DATE_TIME.format(Instant.ofEpochMilli(time)
                 .atZone(ZoneId.systemDefault())));
         timestamp.getStyleClass().add("body-secondary");
+        text.getStyleClass().add("chat-message-text");
+        timestamp.getStyleClass().add("chat-timestamp");
         bubble.getChildren().addAll(by, text, timestamp);
         bubble.setMaxWidth(620);
         HBox row = new HBox(bubble);
@@ -2030,10 +2060,13 @@ public final class MarketplaceController implements AutoCloseable {
                         Label readState = new Label(read ? "Dibaca" : "Belum dibaca");
                         readState.getStyleClass().add(read ? "notification-status-read" : "notification-status-unread");
                         top.getChildren().addAll(spacer, readState, timestamp);
-                        Label title = new Label(safeString(notification, "title", "Titipan"));
+                        String orderTitle = safeString(notification, "title", "Titipan");
+                        String actor = safeString(notification, "actorDisplayName", "Peserta");
+                        String detail = safeString(notification, "summary", "Ada aktivitas baru.");
+                        Label title = new Label("MESSAGE".equals(kind) ? "Pesan dari " + actor : detail);
                         title.setWrapText(true);
                         title.getStyleClass().add("card-title");
-                        Label summary = new Label(safeString(notification, "summary", "Ada aktivitas baru."));
+                        Label summary = new Label("MESSAGE".equals(kind) ? orderTitle + " · " + detail : orderTitle);
                         summary.setWrapText(true);
                         summary.getStyleClass().add("body-secondary");
                         card.getChildren().addAll(top, title, summary);
@@ -2041,7 +2074,7 @@ public final class MarketplaceController implements AutoCloseable {
                         actions.getStyleClass().add("notification-actions");
                         card.getChildren().add(actions);
                         if (!read && !notificationId.isBlank()) {
-                            Button markRead = outlineButton("Tandai sudah dibaca",
+                            Button markRead = outlineButton("Tandai dibaca",
                                     () -> markNotificationRead(notificationId));
                             markRead.getStyleClass().add("text-action");
                             markRead.setAccessibleText("Tandai notifikasi " + title.getText() + " sudah dibaca");
@@ -2346,6 +2379,10 @@ public final class MarketplaceController implements AutoCloseable {
         VBox dateBox = new VBox(6);
         Label dateLabel = fieldLabel("Batas menerima titipan");
         form.deadlineDate = new DatePicker(form.date);
+        var dateFormat = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.forLanguageTag("id-ID"))
+                .withResolverStyle(java.time.format.ResolverStyle.STRICT);
+        form.deadlineDate.setConverter(new javafx.util.converter.LocalDateStringConverter(dateFormat, dateFormat));
+        form.deadlineDate.setPromptText("hh/bb/tttt");
         form.deadlineDate.setAccessibleText("Tanggal batas penerimaan");
         form.deadlineDate.valueProperty().addListener((observable, oldValue, newValue) -> {
             form.date = newValue;
@@ -3041,15 +3078,18 @@ public final class MarketplaceController implements AutoCloseable {
     }
 
     private void addInlineNotice(String text, boolean error) {
-        screenBody.getChildren().removeIf(node -> "marketNotice".equals(node.getId()));
+        Node inline = currentScreen == Screen.MESSAGES ? screenBody.lookup("#chatComposerArea") : null;
+        VBox noticeHost = inline instanceof VBox area ? area : screenBody;
+        noticeHost.getChildren().removeIf(node -> "marketNotice".equals(node.getId()));
         if (text == null || text.isBlank()) {
             return;
         }
         Label message = messageBox(text, error);
         message.setId("marketNotice");
         message.setAccessibleRole(javafx.scene.AccessibleRole.TEXT);
-        int position = screenBody.getChildren().isEmpty() ? 0 : 1;
-        screenBody.getChildren().add(position, message);
+        if (inline != null) message.getStyleClass().add("chat-feedback");
+        int position = inline != null ? 0 : Math.min(1, noticeHost.getChildren().size());
+        noticeHost.getChildren().add(position, message);
     }
 
     private void retryCurrentRead() {
@@ -3159,7 +3199,9 @@ public final class MarketplaceController implements AutoCloseable {
         HBox amounts = new HBox(14);
         amounts.getChildren().addAll(amountLabel("Belanja", order.budgetMinor()),
                 amountLabel("Imbalan", order.feeMinor()));
-        Label requester = new Label("Peminta: " + order.requesterDisplayName());
+        boolean own = profile != null && profile.id().equals(order.requesterId());
+        Label requester = new Label(own ? "Titipanmu" : "Peminta: " + order.requesterDisplayName());
+        if (own) requester.getStyleClass().add("editorial-kicker");
         requester.setWrapText(true);
         requester.getStyleClass().add("field-hint");
         Button detail = listingDetail(order, open);
@@ -3299,6 +3341,8 @@ public final class MarketplaceController implements AutoCloseable {
         back.setId("previousPage");
         forward.setId("nextPage");
         controls.getChildren().addAll(back, forward);
+        controls.setManaged(false);
+        controls.setVisible(false);
         return controls;
     }
 
@@ -3307,6 +3351,8 @@ public final class MarketplaceController implements AutoCloseable {
                 && row.getChildren().size() == 2 && row.getChildren().getFirst() instanceof Button button
                 && "previousPage".equals(button.getId())).findFirst().orElse(null);
         if (controls instanceof HBox row) {
+            row.setVisible(result.page() > 0 || result.hasMore());
+            row.setManaged(row.isVisible());
             row.getChildren().get(0).setDisable(result.page() == 0 || busy);
             row.getChildren().get(1).setDisable(!result.hasMore() || busy);
         }

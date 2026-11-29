@@ -171,6 +171,17 @@ class OrderTcpIntegrationTest {
             assertSummary(runner, 0, 0, 1);
             assertSummary(observer, 0, 0, 1);
 
+            JsonObject search = page(0, 1);
+            JsonObject own = success(requester.request(OrderActions.ORDER_LIST, null, search));
+            JsonObject listed = own.getAsJsonArray("orders").get(0).getAsJsonObject();
+            assertEquals(orderId.toString(), listed.get("id").getAsString());
+            search.addProperty("query", listed.get("purchaseLocation").getAsString().toUpperCase(java.util.Locale.ROOT));
+            assertEquals(1, success(observer.request(OrderActions.ORDER_LIST, null, search)).get("totalItems").getAsInt());
+            search.addProperty("query", "%");
+            assertEquals(0, success(observer.request(OrderActions.ORDER_LIST, null, search)).get("totalItems").getAsInt());
+            search.addProperty("query", "x".repeat(121));
+            assertError(observer.request(OrderActions.ORDER_LIST, null, search), ProtocolErrorCode.INVALID_REQUEST);
+
             JsonObject accept = fields("orderId", orderId.toString());
             accept.addProperty("expectedVersion", 1);
             success(runner.request(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), accept));

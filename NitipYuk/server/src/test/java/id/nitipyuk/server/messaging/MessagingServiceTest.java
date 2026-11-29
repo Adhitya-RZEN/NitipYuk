@@ -231,7 +231,9 @@ class MessagingServiceTest {
     void notificationsCombineAuthorizedHistoryMessagesAndReceiptWithoutPrivateOrderFields() throws Exception {
         messaging.send(requester, UUID.randomUUID(), bytes(payload(order, "Halo runner")), order, "Halo runner");
         insertReceipt(order, runner);
-        insertStatusHistory(order, requester);
+        insertStatusHistory(order, requester, "RUNNER_ACCEPTED", 1);
+        insertStatusHistory(order, runner, "BUDGET_PROPOSED", 2);
+        insertStatusHistory(order, requester, "BUDGET_APPROVED", 3);
         insertBudgetRequest(order, runner, "APPROVED", NOW + 3, NOW + 4);
         insertBudgetRequest(order, runner, "PENDING", NOW + 5, null);
 
@@ -247,6 +249,9 @@ class MessagingServiceTest {
             assertFalse(notification.has("notes"));
             assertTrue(notification.has("summary"));
         });
+        assertEquals(3, kinds.stream().filter("BUDGET"::equals).count());
+        assertEquals(1, kinds.stream().filter("ORDER_STATUS"::equals).count());
+        assertEquals(3, rowCount("order_status_history"));
         assertTrue(kinds.containsAll(List.of("ORDER_STATUS", "MESSAGE", "RECEIPT", "BUDGET")));
         assertTrue(result.getAsJsonArray("notifications").asList().stream()
                 .map(item -> item.getAsJsonObject())
@@ -269,7 +274,7 @@ class MessagingServiceTest {
                 .filter(item -> item.get("kind").getAsString().equals("MESSAGE"))
                 .findFirst().orElseThrow();
         String notificationId = messageNotification.get("id").getAsString();
-        assertFalse(messageNotification.get("read").getAsBoolean());
+        assertTrue(messageNotification.get("read").getAsBoolean(), "the sender has already seen their own message");
 
         messaging.markNotificationRead(requester, notificationId);
         messaging.markNotificationRead(requester, notificationId);
@@ -372,17 +377,19 @@ class MessagingServiceTest {
         }
     }
 
-    private void insertStatusHistory(UUID orderId, UUID actorId) throws Exception {
+    private void insertStatusHistory(UUID orderId, UUID actorId, String reason, int version) throws Exception {
         try (Connection connection = database.openConnection(); PreparedStatement statement = connection
                 .prepareStatement("""
                         INSERT INTO order_status_history(id, order_id, actor_id, from_status, to_status,
                             reason, occurred_at_ms, resulting_version)
-                        VALUES (?, ?, ?, 'OPEN', 'ACCEPTED', 'RUNNER_ACCEPTED', ?, 1)
+                        VALUES (?, ?, ?, 'OPEN', 'ACCEPTED', ?, ?, ?)
                         """)) {
             statement.setString(1, UUID.randomUUID().toString());
             statement.setString(2, orderId.toString());
             statement.setString(3, actorId.toString());
-            statement.setLong(4, NOW + 1);
+            statement.setString(4, reason);
+            statement.setLong(5, NOW + 1);
+            statement.setInt(6, version);
             statement.executeUpdate();
         }
     }

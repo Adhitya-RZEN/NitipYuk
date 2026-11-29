@@ -44,7 +44,13 @@ public final class OrderClientService {
     }
 
     public CompletableFuture<OrderPage<OrderListItem>> browse(int page, int pageSize) {
-        return read(OrderActions.ORDER_LIST, paging(page, pageSize), "orders", OrderClientService::listItem);
+        return browse(page, pageSize, "");
+    }
+
+    public CompletableFuture<OrderPage<OrderListItem>> browse(int page, int pageSize, String query) {
+        JsonObject payload = paging(page, pageSize);
+        if (!query.isBlank()) payload.addProperty("query", query);
+        return read(OrderActions.ORDER_LIST, payload, "orders", OrderClientService::listItem);
     }
 
     public CompletableFuture<OrderPage<OrderListItem>> myOrders(

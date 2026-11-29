@@ -70,9 +70,18 @@ public final class OrderService {
     }
 
     public Page<OrderListItem> list(int page, int pageSize) throws SQLException {
+        return list(page, pageSize, "");
+    }
+
+    public Page<OrderListItem> list(int page, int pageSize, String query) throws SQLException {
         validatePage(page, pageSize);
-        return pageOrders(new QueryFilter("WHERE o.status = 'OPEN' AND o.deadline_ms > ?", List.of(now())),
-                page, pageSize);
+        String available = "WHERE o.status = 'OPEN' AND o.deadline_ms > ?";
+        QueryFilter filter = query.isBlank() ? new QueryFilter(available, List.of(now()))
+                : new QueryFilter(available + """
+                         AND (instr(lower(o.title), lower(?)) > 0
+                           OR instr(lower(o.purchase_location), lower(?)) > 0)
+                        """, List.of(now(), query, query));
+        return pageOrders(filter, page, pageSize);
     }
 
     /** Reads all dashboard counts in one SQLite statement so they describe the same server snapshot. */

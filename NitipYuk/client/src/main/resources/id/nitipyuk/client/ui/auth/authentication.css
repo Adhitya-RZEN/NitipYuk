@@ -729,3 +729,24 @@
 .notification-status-unread, .notification-status-read { -fx-font-size: 12; }
 .notification-status-unread { -fx-text-fill: -editorial-pressed; -fx-font-weight: 700; }
 .notification-status-read { -fx-text-fill: -editorial-secondary; }
+
+/* v0.6.1 identity, feedback and compact controls */
+.participant-icon {
+    -fx-alignment: center;
+    -fx-font-size: 11px;
+    -fx-font-weight: 700;
+    -fx-text-fill: -editorial-pressed;
+}
+.profile-summary-heading .participant-icon {
+    -fx-min-width: 56; -fx-min-height: 56;
+    -fx-pref-width: 56; -fx-pref-height: 56;
+    -fx-max-width: 56; -fx-max-height: 56;
+    -fx-background-radius: 28;
+    -fx-font-size: 18px;
+}
+.chat-input, #exploreSearch { -fx-background-color: -editorial-surface; }
+.chat-message-text { -fx-font-size: 14px; -fx-text-fill: -editorial-ink; }
+.chat-timestamp { -fx-font-size: 11px; }
+.chat-feedback { -fx-padding: 4 8; -fx-background-color: #E5EEE5; -fx-text-fill: #30634C; }
+.chat-feedback:error { -fx-background-color: #F7E4DF; -fx-text-fill: #A12E27; }
+.my-order-row .amount-heading, .my-order-row .amount-value { -fx-min-width: 81px; }

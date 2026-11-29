@@ -9,6 +9,7 @@ import id.nitipyuk.client.discovery.ServerCandidate;
 import id.nitipyuk.client.discovery.UdpDiscoveryClient;
 import id.nitipyuk.client.network.TcpClientConfig;
 import id.nitipyuk.client.ui.IconGlyph;
+import id.nitipyuk.client.ui.ParticipantBadge;
 import id.nitipyuk.client.ui.brand.BrandSvgView;
 import id.nitipyuk.client.ui.marketplace.MarketplaceController;
 import id.nitipyuk.client.ui.marketplace.MarketplaceController.Presentation;
@@ -129,7 +130,7 @@ public final class AuthenticationController implements AutoCloseable {
 
         navigationIcon(homeNav, "Beranda", "home");
         navigationIcon(exploreNav, "Jelajahi", "search");
-        navigationIcon(myOrdersNav, "Pesanan Saya", "orders");
+        navigationIcon(myOrdersNav, "Pesanan Saya", "bag");
         navigationIcon(messagesNav, "Pesan", "chat");
         navigationIcon(notificationsNav, "Notifikasi", "bell");
         accountMenu.setGraphic(new IconGlyph("user", "#615B54"));
@@ -672,7 +673,7 @@ public final class AuthenticationController implements AutoCloseable {
         editProfileButton.setId("editProfileButton");
         editProfileButton.getStyleClass().add("button-outline");
         editProfileButton.setOnAction(event -> beginProfileEdit());
-        HBox heading = new HBox(16, identity, editProfileButton);
+        HBox heading = new HBox(16, new ParticipantBadge(canonical.displayName()), identity, editProfileButton);
         heading.setAlignment(Pos.CENTER_LEFT);
         heading.getStyleClass().add("profile-summary-heading");
 
@@ -689,10 +690,10 @@ public final class AuthenticationController implements AutoCloseable {
         facts.add(profileFact("Departemen", canonical.department()), 0, 1);
         facts.add(profileFact("Program studi", canonical.studyProgram()), 1, 1);
         facts.add(profileFact("Tahun masuk", Objects.toString(canonical.entryYear(), null)), 0, 2);
-        VBox bio = profileFact("Bio singkat", canonical.bio());
+        VBox bio = profileFact("Tentang saya", canonical.bio());
         bio.setId("profileSummaryBio");
         profileSummary.getChildren().setAll(heading,
-                profileLabel("Biodata kampus · Hanya untukmu", "editorial-kicker"), facts, bio);
+                profileLabel("Akademik · Hanya untukmu", "editorial-kicker"), facts, bio);
     }
 
     private static VBox profileFact(String caption, String value) {

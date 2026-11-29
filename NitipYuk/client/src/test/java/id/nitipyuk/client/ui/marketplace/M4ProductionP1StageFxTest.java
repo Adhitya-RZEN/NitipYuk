@@ -178,8 +178,13 @@ class M4ProductionP1StageFxTest {
             clickById(requester.stage(), "#notificationsNav");
             await(() -> visibleButton(requester.stage(), "Lihat titipan") != null, 20, requester.stage());
             capture(requester.stage(), captures.resolve("post-qa-notifications-unread.png"));
-            clickText(requester.stage(), "Tandai sudah dibaca");
-            await(() -> visibleText(requester.stage(), "Dibaca"), 15, requester.stage());
+            clickText(requester.stage(), "Tandai dibaca");
+            await(() -> fx(() -> lookupAll(requester.stage().getScene().getRoot(), ".notification-read").stream()
+                    .filter(Parent.class::isInstance).map(Parent.class::cast)
+                    .anyMatch(card -> lookupAll(card, ".label").stream()
+                            .filter(Labeled.class::isInstance).map(Labeled.class::cast)
+                            .anyMatch(label -> "Perubahan anggaran diajukan.".equals(label.getText())))),
+                    15, requester.stage());
             capture(requester.stage(), captures.resolve("post-qa-notifications-read.png"));
             clickById(requester.stage(), "#myOrdersNav");
             await(() -> visibleButton(requester.stage(), "Detail") != null, 15, requester.stage());
@@ -187,7 +192,7 @@ class M4ProductionP1StageFxTest {
             await(() -> visibleButton(requester.stage(), "Setujui") != null, 15, requester.stage());
             capture(requester.stage(), captures.resolve("m4-budget-request-wide.png"));
             clickText(requester.stage(), "Setujui");
-            await(() -> visibleText(requester.stage(), "Pengajuan approved")
+            await(() -> visibleText(requester.stage(), "Disetujui ·")
                     && visibleText(requester.stage(), "Rp 30.000")
                     && !visibleText(requester.stage(), "Menyimpan pengajuan anggaran"), 20, requester.stage());
             capture(requester.stage(), captures.resolve("m4-budget-approved-wide.png"));
@@ -248,6 +253,10 @@ class M4ProductionP1StageFxTest {
                     && visibleText(requester.stage(), "Teh dingin dan camilan"), 15, requester.stage());
             capture(requester.stage(), captures.resolve("v06-explore-wide.png"));
             resize(requester, 810, 760);
+            setText(requester.stage(), "#exploreSearch", "alat tulis");
+            clickText(requester.stage(), "Cari");
+            await(() -> visibleText(requester.stage(), "Alat tulis untuk studio")
+                    && !visibleText(requester.stage(), "Teh dingin dan camilan"), 15, requester.stage());
             capture(requester.stage(), captures.resolve("v06-explore-compact.png"));
             System.out.println("M4 production JavaFX stages: 3 authenticated users; real TCP/SQLite chat, budget decision, receipt integrity/save, notifications.");
             System.out.println("M4 production screenshots: " + captures);

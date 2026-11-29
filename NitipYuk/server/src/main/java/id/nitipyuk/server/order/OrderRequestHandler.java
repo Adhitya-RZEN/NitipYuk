@@ -95,8 +95,9 @@ public final class OrderRequestHandler implements TcpRequestHandler {
 
     private JsonObject list(ProtocolEnvelope request, JsonObject payload) throws Exception {
         requireRead(request);
-        requireFields(payload, Set.of("page", "pageSize"));
-        OrderService.Page<OrderListItem> page = orders.list(page(payload, "page"), pageSize(payload));
+        requireOptionalFields(payload, Set.of("page", "pageSize"), Set.of("query"));
+        String query = payload.has("query") ? text(payload, "query", 120, false) : "";
+        OrderService.Page<OrderListItem> page = orders.list(page(payload, "page"), pageSize(payload), query);
         JsonObject response = pageResponse("orders", page);
         return response;
     }

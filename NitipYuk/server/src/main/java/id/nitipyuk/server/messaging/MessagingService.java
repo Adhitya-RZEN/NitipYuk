@@ -225,6 +225,7 @@ public final class MessagingService {
                     SELECT id FROM orders WHERE requester_id = ? OR runner_id = ?
                 ), notification_ids AS (
                     SELECT h.id AS item_id FROM order_status_history h JOIN authorized_orders o ON o.id = h.order_id
+                    WHERE COALESCE(h.reason, '') NOT IN ('BUDGET_PROPOSED', 'BUDGET_APPROVED', 'BUDGET_REJECTED')
                     UNION ALL
                     SELECT m.id FROM messages m JOIN authorized_orders o ON o.id = m.order_id
                     UNION ALL
@@ -250,7 +251,7 @@ public final class MessagingService {
         try (PreparedStatement statement = connection.prepareStatement("""
                 SELECT
                   (SELECT COUNT(*) FROM order_status_history h JOIN orders o ON o.id = h.order_id
-                   WHERE o.requester_id = ? OR o.runner_id = ?) +
+                   WHERE (o.requester_id = ? OR o.runner_id = ?) AND COALESCE(h.reason, '') NOT IN ('BUDGET_PROPOSED', 'BUDGET_APPROVED', 'BUDGET_REJECTED')) +
                   (SELECT COUNT(*) FROM messages m JOIN orders o ON o.id = m.order_id
                    WHERE o.requester_id = ? OR o.runner_id = ?) +
                   (SELECT COUNT(*) FROM attachments a JOIN orders o ON o.id = a.order_id
@@ -277,21 +278,22 @@ public final class MessagingService {
                 SELECT activity.item_id, activity.kind, activity.order_id, activity.public_code,
                        activity.title, activity.actor_display_name, activity.reason, activity.to_status,
                        activity.message_text, activity.occurred_at_ms,
-                       CASE WHEN read_state.notification_id IS NULL THEN 0 ELSE 1 END AS is_read
+                       CASE WHEN read_state.notification_id IS NOT NULL OR activity.message_sender_id = viewer.id
+                            THEN 1 ELSE 0 END AS is_read
                 FROM (
                   SELECT h.id AS item_id, 'ORDER_STATUS' AS kind, o.id AS order_id,
                          o.public_code, o.title,
                          COALESCE(actor.display_name, 'Sistem') AS actor_display_name,
                          h.from_status, h.to_status, h.reason, h.occurred_at_ms,
-                         NULL AS message_text
+                         NULL AS message_text, NULL AS message_sender_id
                   FROM order_status_history h JOIN orders o ON o.id = h.order_id
                   LEFT JOIN users actor ON actor.id = h.actor_id
-                  WHERE o.requester_id = ? OR o.runner_id = ?
+                  WHERE (o.requester_id = ? OR o.runner_id = ?) AND COALESCE(h.reason, '') NOT IN ('BUDGET_PROPOSED', 'BUDGET_APPROVED', 'BUDGET_REJECTED')
                   UNION ALL
                   SELECT m.id AS item_id, 'MESSAGE' AS kind, o.id AS order_id,
                          o.public_code, o.title, sender.display_name AS actor_display_name,
                          NULL AS from_status, NULL AS to_status, NULL AS reason, m.created_at_ms AS occurred_at_ms,
-                         m.text AS message_text
+                         m.text AS message_text, m.sender_id AS message_sender_id
                   FROM messages m JOIN orders o ON o.id = m.order_id
                   JOIN users sender ON sender.id = m.sender_id
                   WHERE o.requester_id = ? OR o.runner_id = ?
@@ -299,7 +301,7 @@ public final class MessagingService {
                   SELECT a.id AS item_id, 'RECEIPT' AS kind, o.id AS order_id,
                          o.public_code, o.title, uploader.display_name AS actor_display_name,
                          NULL AS from_status, NULL AS to_status, NULL AS reason, a.created_at_ms AS occurred_at_ms,
-                         NULL AS message_text
+                         NULL AS message_text, NULL AS message_sender_id
                   FROM attachments a JOIN orders o ON o.id = a.order_id
                   JOIN users uploader ON uploader.id = a.uploader_id
                   WHERE o.requester_id = ? OR o.runner_id = ?
@@ -307,7 +309,7 @@ public final class MessagingService {
                   SELECT b.id || ':PROPOSED' AS item_id, 'BUDGET' AS kind, o.id AS order_id,
                          o.public_code, o.title, proposer.display_name AS actor_display_name,
                          NULL AS from_status, NULL AS to_status, 'BUDGET_PROPOSED' AS reason,
-                         b.created_at_ms AS occurred_at_ms, NULL AS message_text
+                         b.created_at_ms AS occurred_at_ms, NULL AS message_text, NULL AS message_sender_id
                   FROM budget_requests b JOIN orders o ON o.id = b.order_id
                   JOIN users proposer ON proposer.id = b.proposer_id
                   WHERE o.requester_id = ? OR o.runner_id = ?
@@ -316,13 +318,14 @@ public final class MessagingService {
                          o.public_code, o.title, requester.display_name AS actor_display_name,
                          NULL AS from_status, NULL AS to_status,
                          CASE b.state WHEN 'APPROVED' THEN 'BUDGET_APPROVED' ELSE 'BUDGET_REJECTED' END AS reason,
-                         b.decision_at_ms AS occurred_at_ms, NULL AS message_text
+                         b.decision_at_ms AS occurred_at_ms, NULL AS message_text, NULL AS message_sender_id
                   FROM budget_requests b JOIN orders o ON o.id = b.order_id
                   JOIN users requester ON requester.id = o.requester_id
                   WHERE (o.requester_id = ? OR o.runner_id = ?) AND b.state IN ('APPROVED', 'REJECTED')
                 ) activity
+                CROSS JOIN (SELECT ? AS id) viewer
                 LEFT JOIN notification_reads read_state
-                  ON read_state.user_id = ? AND read_state.notification_id = activity.item_id
+                  ON read_state.user_id = viewer.id AND read_state.notification_id = activity.item_id
                 ORDER BY activity.occurred_at_ms DESC, activity.item_id DESC, activity.kind ASC
                 LIMIT ? OFFSET ?
                 """;
