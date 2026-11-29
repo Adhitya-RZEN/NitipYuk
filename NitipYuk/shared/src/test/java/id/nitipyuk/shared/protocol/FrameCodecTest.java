@@ -95,6 +95,42 @@ class FrameCodecTest {
         assertArrayEquals(new byte[] {1, 2, 3}, frame.payload());
     }
 
+    @Test
+    void encodesAndDecodesBinaryMetadataAndContentWithoutMixingBoundaries() throws Exception {
+        byte[] metadata = "{\"version\":1,\"type\":\"REQUEST\"}".getBytes(StandardCharsets.UTF_8);
+        byte[] content = {0, 1, 2, (byte) 0xff, 42};
+        byte[] payload = FrameCodec.encodeBinaryPayload(metadata, content);
+        ByteArrayOutputStream encodedFrame = new ByteArrayOutputStream();
+        FrameCodec.write(new WireFrame(FrameType.BINARY, payload), encodedFrame);
+
+        WireFrame decoded = FrameCodec.read(new ByteArrayInputStream(encodedFrame.toByteArray()));
+        FrameCodec.BinaryPayload pieces = FrameCodec.decodeBinaryPayload(decoded);
+        assertArrayEquals(metadata, pieces.metadata());
+        assertArrayEquals(content, pieces.content());
+    }
+
+    @Test
+    void rejectsBinaryContentOverTheLimitAndInvalidMetadataEncoding() {
+        byte[] tooMuch = new byte[FrameCodec.MAX_BINARY_PAYLOAD_BYTES + 1];
+        assertThrows(IOException.class, () -> FrameCodec.encodeBinaryPayload(
+                "{}".getBytes(StandardCharsets.UTF_8), tooMuch));
+        WireFrame invalid = new WireFrame(FrameType.BINARY,
+                binaryPayload("{}", new byte[0]));
+        assertThrows(IOException.class, () -> FrameCodec.decodeBinaryPayload(
+                new WireFrame(FrameType.JSON, invalid.payload())));
+    }
+
+    @Test
+    void enforcesContentLimitIndependentlyFromMetadataAllowance() {
+        byte[] smallMetadata = "{}".getBytes(StandardCharsets.UTF_8);
+        byte[] contentOverLimit = new byte[FrameCodec.MAX_BINARY_PAYLOAD_BYTES + 1];
+        int payloadLength = Integer.BYTES + smallMetadata.length + contentOverLimit.length;
+        byte[] payload = ByteBuffer.allocate(payloadLength)
+                .putInt(smallMetadata.length).put(smallMetadata).put(contentOverLimit).array();
+        WireFrame frame = new WireFrame(FrameType.BINARY, payload);
+        assertThrows(IOException.class, () -> FrameCodec.write(frame, new ByteArrayOutputStream()));
+    }
+
     private static ByteArrayInputStream header(int length) {
         return new ByteArrayInputStream(ByteBuffer.allocate(4).putInt(length).array());
     }

@@ -15,6 +15,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+import java.util.Arrays;
 
 public final class FrameCodec {
     public static final int MAX_JSON_PAYLOAD_BYTES = 64 * 1024;
@@ -79,6 +80,46 @@ public final class FrameCodec {
         output.flush();
     }
 
+    /** Builds the bounded binary payload: metadata length, strict JSON metadata, then opaque bytes. */
+    public static byte[] encodeBinaryPayload(byte[] metadata, byte[] content) throws IOException {
+        Objects.requireNonNull(metadata, "metadata");
+        Objects.requireNonNull(content, "content");
+        if (content.length > MAX_BINARY_PAYLOAD_BYTES) {
+            throw new IOException("Binary content exceeds the supported payload size");
+        }
+        int payloadLength;
+        try {
+            payloadLength = Math.addExact(Integer.BYTES, Math.addExact(metadata.length, content.length));
+        } catch (ArithmeticException exception) {
+            throw new IOException("Binary payload exceeds the supported payload size", exception);
+        }
+        validateLength(FrameType.BINARY, payloadLength);
+        validateMetadataLength(metadata.length, payloadLength);
+        byte[] payload = ByteBuffer.allocate(payloadLength)
+                .putInt(metadata.length).put(metadata).put(content).array();
+        validateMetadata(payload, metadata.length);
+        return payload;
+    }
+
+    /** Splits a validated binary frame without interpreting its application-level request schema. */
+    public static BinaryPayload decodeBinaryPayload(WireFrame frame) throws IOException {
+        Objects.requireNonNull(frame, "frame");
+        if (frame.type() != FrameType.BINARY) {
+            throw new IOException("Expected a binary frame");
+        }
+        byte[] payload = frame.payload();
+        validateLength(FrameType.BINARY, payload.length);
+        if (payload.length < Integer.BYTES) {
+            throw new IOException("Binary metadata length is missing");
+        }
+        int metadataLength = ByteBuffer.wrap(payload, 0, Integer.BYTES).getInt();
+        validateMetadataLength(metadataLength, payload.length);
+        validateMetadata(payload, metadataLength);
+        return new BinaryPayload(
+                Arrays.copyOfRange(payload, Integer.BYTES, Integer.BYTES + metadataLength),
+                Arrays.copyOfRange(payload, Integer.BYTES + metadataLength, payload.length));
+    }
+
     private static void validateLength(FrameType type, int payloadLength) throws IOException {
         if (type == FrameType.JSON && payloadLength > MAX_JSON_PAYLOAD_BYTES) {
             throw new IOException("JSON frame exceeds the supported payload size");
@@ -92,7 +133,8 @@ public final class FrameCodec {
 
     private static void validateMetadataLength(int metadataLength, int payloadLength) throws IOException {
         if (metadataLength < 2 || metadataLength > MAX_METADATA_BYTES
-                || metadataLength > payloadLength - Integer.BYTES) {
+                || metadataLength > payloadLength - Integer.BYTES
+                || payloadLength - Integer.BYTES - metadataLength > MAX_BINARY_PAYLOAD_BYTES) {
             throw new IOException("Binary metadata length is outside the supported range");
         }
     }
@@ -137,6 +179,25 @@ public final class FrameCodec {
             } else {
                 position += count;
             }
+        }
+    }
+
+    public record BinaryPayload(byte[] metadata, byte[] content) {
+        public BinaryPayload {
+            Objects.requireNonNull(metadata, "metadata");
+            Objects.requireNonNull(content, "content");
+            metadata = metadata.clone();
+            content = content.clone();
+        }
+
+        @Override
+        public byte[] metadata() {
+            return metadata.clone();
+        }
+
+        @Override
+        public byte[] content() {
+            return content.clone();
         }
     }
 }
