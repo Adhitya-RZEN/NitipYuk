@@ -14,17 +14,22 @@ Source: `assignment/assignment.png` and `assignment/assessment.png` (27 Nov 2026
 
 No platform, deadline, weighting, file format or presentation duration specified by these slides. UDP not independently named as mandatory, but taught in socket module; promote discovery as P1 target to reduce coverage risk. Topic uniqueness not independently verified. Do not claim lecturer approved stack or additional features.
 
-## Academic traceability (planned; add actual class/method/test evidence later)
-| Topic | Source / pages (PDF page numbers) | Planned implementation | Test/demo |
+## Academic traceability (implemented code and evidence, 29 November 2026)
+
+The lecture materials below are the concepts used in the code. The project implements direct Java sockets, streams and threads as requested; the table maps those ideas to the actual classes and tests. Passing loopback tests is not evidence of LAN performance or usability. See `CODE_WALKTHROUGH.md` for the end-to-end explanation and production-stage test distinction.
+
+| Topic | Source / pages (PDF page numbers) | Actual implementation | Verification evidence and limit |
 |---|---|---|---|
-| Stream I/O, read/write/close | Java_IO_Stream_EN pp.7–11, 15 | socket I/O and resource cleanup | TCP exchange/disconnect |
-| Byte stream / file stream | Java_IO_Stream_EN pp.14–19 | binary frame and FileInputStream/FileOutputStream for receipt | AC-16 SHA-256 equality |
-| Buffered streams and chaining | Java_IO_Stream_EN pp.21–24 | buffered data streams, flush frames | AT-05, AC-16 |
-| Character stream | Java_IO_Stream_EN pp.26–31 | bounded UTF-8 JSON payload conversion, text logs | AC-02, AC-15 |
-| Threads, Runnable, lifecycle | Pertemuan 6 - Multithreading.pdf | acceptor and bounded session handlers/writers | AC-07/08 |
-| Race condition/synchronization | Pertemuan 6 - Multithreading.pdf | synchronized write coordinator, atomic acceptance | AC-04, AT-02 |
-| TCP Socket/ServerSocket, full duplex | Pertemuan 10 - Socket Programming pp.5–9, 14–22 | persistent sockets, request/response/event | AC-02/07/15 |
-| UDP DatagramSocket/Packet | Pertemuan 10 - Socket Programming pp.26–36 | LAN discovery (P1) | AC-17 |
+| Stream I/O, read/write/close | Java_IO_Stream_EN pp.7–11, 15 | `shared/protocol/FrameCodec.read`/`write`; client `network/TcpClient.readLoop`/`writeLoop`; server `network/TcpServer` session loops | `FrameCodecTest`, `TcpClientTest`, `TcpServerTest`, `P1TcpIntegrationTest`; fragmented/malformed and real loopback TCP evidence |
+| Byte streams and binary transfer | Java_IO_Stream_EN pp.14–19 | `FrameCodec.encodeBinaryPayload`/`decodeBinaryPayload`; `attachment/ReceiptValidator.validate`; `AttachmentService.upload`/`download` | `ReceiptValidatorTest`, `AttachmentServiceTest`, `P1TcpIntegrationTest`, and production `M4ProductionP1StageFxTest`; JPEG/PNG, limits, hash, persisted byte equality; no production filesystem stream is claimed because attachment persistence uses SQLite BLOBs |
+| Buffering and framing | Java_IO_Stream_EN pp.21–24 | Bounded frame codec and bounded client/server outbound queues in `TcpClient` and `TcpServer` | `FrameCodecTest`, `TcpClientTest`, `TcpServerTest`; the code uses explicit socket `InputStream`/`OutputStream` framing, not `BufferedInputStream`/`BufferedOutputStream` |
+| Character data and encoding | Java_IO_Stream_EN pp.26–31 | `ProtocolEnvelope` JSON over UTF-8 frames in `FrameCodec` | `FrameCodecTest`, `TcpServerTest`; JSON is byte-encoded UTF-8, not a character-reader socket protocol |
+| Threads, `Runnable`, task lifecycle | Pertemuan 6 - Multithreading.pdf | `TcpServer.acceptLoop`, bounded pool creation, per-session reader/writer; `TcpClient` reader/writer/event loops; `SessionEventPublisher` | `TcpServerTest`, `P1TcpIntegrationTest`, `CoalescedUiEventsTest`; bounded loopback sessions and slow-reader isolation, not the AC-07 normal-LAN benchmark |
+| Race conditions and synchronization | Pertemuan 6 - Multithreading.pdf | `WriteCoordinator.write`; conditional transitions in `OrderService`; versioned `BudgetService.propose`/`decide`; synchronized session write/queue coordination | `OrderTcpIntegrationTest`, `BudgetServiceTest`, `P1TcpIntegrationTest`; concurrent-winner and transaction assertions inspect responses and persisted state |
+| TCP `Socket`/`ServerSocket`, full duplex | Pertemuan 10 - Socket Programming pp.5–9, 14–22 | `TcpClient.connect`; `TcpServer.acceptLoop`; split read and write loops; post-commit events | `TcpClientTest`, `TcpServerTest`, `P1TcpIntegrationTest`, and three-session production JavaFX/TCP/SQLite stage run |
+| UDP datagram discovery | Pertemuan 10 - Socket Programming pp.26–36 | `UdpDiscoveryClient.discover`; `UdpDiscoveryServer` bounded receive/respond loop; `AuthenticationController.discoverServers` | `UdpDiscoveryClientTest`, `UdpDiscoveryServerTest` verify loopback, nonce, malformed packet and timeout cases. Supported private-LAN AC-17 and the discovery-candidate screen in production JavaFX are NOT RUN. |
+| JavaFX background tasks and event dispatch | JavaFX implementation materials; AC-13 | `AuthenticationService.submit`; async `AuthenticationController`/`MarketplaceController` handlers return changes through `Platform.runLater` | `MarketplaceDelayedResponseFxTest` is a scripted-peer responsiveness/recovery test. `M4ProductionP1StageFxTest` is the production Stage → TCP → SQLite flow. |
+| Database transactions, authentication and retry | Product requirements and persistence/authentication teaching context | `WriteCoordinator`, `IdempotencyStore`, `PasswordHasher`, `AuthenticationRequestHandler`, `MessagingService`, `AttachmentService`, `BudgetService` | `SqliteDatabaseTest`, `PasswordHasherTest`, `AuthenticationTcpTest`, focused service tests, and `P1TcpIntegrationTest`; write callbacks perform SQL only, while hashing and network I/O occur outside the write lock |
 
 Additional lecturer module: https://ramads.github.io/mk/prognet/ (earlier access only verified Module 1 via search index; full site contents not independently reverified for this package). Do not use superseded unr.am/PILAB link as source. Recheck relevant modules if access is available; use supplied PDFs as concrete teaching references.
 
