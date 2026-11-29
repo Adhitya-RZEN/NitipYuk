@@ -41,12 +41,42 @@ Jendela **NitipYuk** menampilkan alur koneksi server, masuk, pendaftaran, berand
 
 Uji konsol mencetak pesan dan keluar. Uji JDBC menggunakan basis data dalam memori. `client` dan `server` bergantung pada `shared`. Versi, lisensi, dan bukti verifikasi dependensi dicatat di [BASELINE_NOTES](docs/BASELINE_NOTES.md).
 
+## Paket aplikasi Windows
+
+Dengan JDK 21 x64 dan dependensi Maven yang sudah tersedia di cache lokal, buat application image tanpa installer:
+
+```powershell
+.\scripts\package-windows.ps1
+```
+
+Script membangun runtime Java dengan `jlink`, lalu membuat image klien dan server dengan `jpackage`. Hasil baru ditulis ke `dist\wp-11\<timestamp>\images\NitipYukClient` dan `NitipYukServer`; JRE sudah berada di masing-masing folder `runtime`. Lihat `manifest.txt` dan `package.log` di folder timestamp yang sama. Script tidak menimpa keluaran yang sudah ada. Kedua image adalah keluaran lokal yang diabaikan Git; buat ulang dari source bila diperlukan.
+
+Server memerlukan jalur database yang eksplisit. Contoh berikut memakai loopback dan database uji baru:
+
+```powershell
+$manifest = Get-ChildItem .\dist\wp-11 -Filter manifest.txt -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$release = $manifest.Directory.FullName
+New-Item -ItemType Directory -Path .\evidence\wp-11 -Force | Out-Null
+& (Join-Path $release.FullName 'images\NitipYukServer\NitipYukServer.exe') --bind 127.0.0.1 --port 5050 --udp-port 5051 --db evidence/wp-11/nitipyuk.sqlite
+```
+
+Buka PowerShell kedua untuk menjalankan klien dari image yang sama:
+
+```powershell
+$manifest = Get-ChildItem .\dist\wp-11 -Filter manifest.txt -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$release = $manifest.Directory.FullName
+Start-Process -FilePath (Join-Path $release 'images\NitipYukClient\NitipYukClient.exe')
+```
+
+Masukkan alamat server secara manual, lalu pilih **Hubungkan**. Default server hanya menerima loopback; pengujian LAN harus menggunakan IP privat yang dipilih eksplisit, firewall terbatas pada profil privat, dan data sintetis. Prosedur penerimaan LAN, perangkat bersih, dan usability ada di [MANUAL_RELEASE_CHECKS](docs/academic/MANUAL_RELEASE_CHECKS.md). Build image lokal belum membuktikan kriteria tersebut.
+
 Materi dosen dan referensi desain hanya untuk penggunaan internal. Git mengabaikan aset asli, data lokal, log, hasil build, dan bukti pengujian lokal di `evidence/`.
 
 ## Indeks dokumen
 | Dokumen | Otoritas |
 |---|---|
 | [ASSESSMENT](docs/academic/ASSESSMENT.md) | Tugas, penilaian, pemetaan materi |
+| [REPORT](docs/academic/REPORT.md) | Laporan implementasi dan hasil yang tercatat |
 | [PRODUCT](docs/PRODUCT.md) | Visi, scope, operasi produk |
 | [REQUIREMENTS](docs/REQUIREMENTS.md) | FR, NFR, state machine, invariants |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | ADR, data, concurrency, security |
@@ -56,6 +86,8 @@ Materi dosen dan referensi desain hanya untuk penggunaan internal. Git mengabaik
 | [ROADMAP](docs/ROADMAP.md) | Work packages dan tasklist kanonis |
 | [CODE_WALKTHROUGH](docs/academic/CODE_WALKTHROUGH.md) | Rencana bahan belajar anggota |
 | [DEMO_GUIDE](docs/academic/DEMO_GUIDE.md) | Rencana demonstrasi |
+| [USE_CASE_DIAGRAM](docs/academic/USE_CASE_DIAGRAM.svg) | Diagram use case formal; source PlantUML berdampingan |
+| [MANUAL_RELEASE_CHECKS](docs/academic/MANUAL_RELEASE_CHECKS.md) | Prosedur manual LAN, usability, dan perangkat bersih |
 | [BASELINE_NOTES](docs/BASELINE_NOTES.md) | Rekonsiliasi, keputusan baru, unresolved |
 | [SOURCE_MANIFEST](docs/SOURCE_MANIFEST.md) | Asal, integritas dan batas penggunaan aset |
 

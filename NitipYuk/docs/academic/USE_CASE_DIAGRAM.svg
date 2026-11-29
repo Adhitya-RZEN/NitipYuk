@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1080" viewBox="0 0 1400 1080" role="img" aria-labelledby="title desc">
+  <title id="title">Diagram Use Case NitipYuk</title>
+  <desc id="desc">Diagram use case aplikasi NitipYuk. Pengguna menghubungkan diri dan mengelola akun. Pemesan dan pelari bertindak sesuai konteks order untuk mengelola, memenuhi, membayar, mengobrol, melihat riwayat, dan menyinkronkan kembali data.</desc>
+  <rect width="1400" height="1080" fill="#FAF9FF"/>
+  <text x="700" y="48" text-anchor="middle" font-family="Arial, sans-serif" font-size="30" font-weight="700" fill="#261B4B">Use Case — NitipYuk</text>
+  <rect x="260" y="82" width="880" height="884" rx="22" fill="#FFFFFF" stroke="#5A4AD1" stroke-width="3"/>
+  <text x="700" y="119" text-anchor="middle" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#261B4B">Sistem NitipYuk (JavaFX client + TCP server)</text>
+
+  <g fill="none" stroke="#766E8A" stroke-width="2" opacity="0.8">
+    <path d="M145 203 L470 175"/><path d="M145 203 L470 265"/><path d="M145 203 L470 805"/><path d="M145 203 L470 895"/>
+    <path d="M145 553 L470 355"/><path d="M145 553 L470 625"/><path d="M145 553 L470 715"/><path d="M145 553 L470 805"/><path d="M145 553 L470 895"/>
+    <path d="M1255 553 L930 445"/><path d="M1255 553 L930 535"/><path d="M1255 553 L930 715"/><path d="M1255 553 L930 805"/><path d="M1255 553 L930 895"/>
+  </g>
+
+  <g fill="#FFFFFF" stroke="#5A4AD1" stroke-width="3">
+    <ellipse cx="700" cy="175" rx="230" ry="31"/>
+    <ellipse cx="700" cy="265" rx="230" ry="31"/>
+    <ellipse cx="700" cy="355" rx="230" ry="31"/>
+    <ellipse cx="700" cy="445" rx="230" ry="31"/>
+    <ellipse cx="700" cy="535" rx="230" ry="31"/>
+    <ellipse cx="700" cy="625" rx="230" ry="31"/>
+    <ellipse cx="700" cy="715" rx="230" ry="31"/>
+    <ellipse cx="700" cy="805" rx="230" ry="31"/>
+    <ellipse cx="700" cy="895" rx="230" ry="31"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="18" fill="#261B4B" text-anchor="middle">
+    <text x="700" y="181">Hubungkan ke server / temukan kandidat lokal</text>
+    <text x="700" y="271">Daftar, masuk, lihat profil, dan keluar</text>
+    <text x="700" y="361">Buat, ubah, dan batalkan titipan</text>
+    <text x="700" y="451">Jelajahi dan lihat detail titipan</text>
+    <text x="700" y="541">Terima dan penuhi titipan</text>
+    <text x="700" y="631">Konfirmasi penyelesaian titipan</text>
+    <text x="700" y="721">Ajukan / putuskan anggaran; kelola bukti</text>
+    <text x="700" y="811">Kirim chat dan lihat notifikasi</text>
+    <text x="700" y="901">Lihat riwayat dan sinkronkan setelah tersambung kembali</text>
+  </g>
+
+  <g fill="none" stroke="#261B4B" stroke-width="4" stroke-linecap="round">
+    <circle cx="145" cy="163" r="20"/><path d="M145 183 V235 M111 204 H179 M145 235 L119 274 M145 235 L171 274"/>
+    <circle cx="145" cy="513" r="20"/><path d="M145 533 V585 M111 554 H179 M145 585 L119 624 M145 585 L171 624"/>
+    <circle cx="1255" cy="513" r="20"/><path d="M1255 533 V585 M1221 554 H1289 M1255 585 L1229 624 M1255 585 L1281 624"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="18" font-weight="600" fill="#261B4B" text-anchor="middle">
+    <text x="145" y="302">Pengguna</text>
+    <text x="145" y="655">Pemesan</text><text x="145" y="679" font-size="14" font-weight="400">(konteks order)</text>
+    <text x="1255" y="655">Pelari</text><text x="1255" y="679" font-size="14" font-weight="400">(konteks order)</text>
+  </g>
+  <rect x="350" y="984" width="700" height="54" rx="12" fill="#F0EDFF" stroke="#D5CFFA"/>
+  <text x="700" y="1007" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#261B4B">Peran bersifat kontekstual per titipan.</text>
+  <text x="700" y="1028" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" fill="#514968">Satu akun dapat menjadi pemesan pada satu order dan pelari pada order lain.</text>
+</svg>

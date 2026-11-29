@@ -1,0 +1,54 @@
+@startuml
+left to right direction
+skinparam backgroundColor #FAF9FF
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  BorderColor #5A4AD1
+  FontColor #261B4B
+}
+skinparam rectangle {
+  BorderColor #5A4AD1
+  FontColor #261B4B
+}
+skinparam ArrowColor #625B75
+
+actor "Pengguna" as User
+actor "Pemesan\n(konteks order)" as Requester
+actor "Pelari\n(konteks order)" as Runner
+
+rectangle "Sistem NitipYuk\n(JavaFX client + TCP server)" {
+  usecase "Hubungkan ke server /\ntemukan kandidat lokal" as Connect
+  usecase "Daftar, masuk, lihat profil,\ndan keluar" as Account
+  usecase "Buat, ubah, dan\nbatalkan titipan" as ManageOrder
+  usecase "Jelajahi dan lihat\ndetail titipan" as BrowseOrder
+  usecase "Terima dan penuhi titipan" as Fulfill
+  usecase "Konfirmasi penyelesaian\ntitipan" as Confirm
+  usecase "Ajukan / putuskan anggaran;\nunggah / unduh bukti" as BudgetReceipt
+  usecase "Kirim chat dan\nlihat notifikasi" as ChatNotifications
+  usecase "Lihat riwayat dan sinkronkan\nsetelah tersambung kembali" as HistoryReconnect
+}
+
+User --> Connect
+User --> Account
+User --> ChatNotifications
+User --> HistoryReconnect
+Requester --> ManageOrder
+Requester --> Confirm
+Requester --> BudgetReceipt
+Requester --> ChatNotifications
+Requester --> HistoryReconnect
+Runner --> BrowseOrder
+Runner --> Fulfill
+Runner --> BudgetReceipt
+Runner --> ChatNotifications
+Runner --> HistoryReconnect
+
+note bottom of Requester
+  Pemesan dan pelari adalah peran
+  kontekstual per titipan. Satu akun
+  dapat menjalankan kedua peran.
+end note
+@enduml
