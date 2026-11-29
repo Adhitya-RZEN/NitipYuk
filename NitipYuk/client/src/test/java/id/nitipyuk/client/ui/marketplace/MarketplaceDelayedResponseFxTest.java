@@ -28,6 +28,7 @@ import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -932,6 +933,7 @@ class MarketplaceDelayedResponseFxTest {
                 case "PING" -> withBoolean("pong", true);
                 case "LOGIN", "PROFILE_GET" -> profilePayload();
                 case "ORDER_LIST", "MY_ORDERS" -> orderPage(request.action());
+                case "DASHBOARD_SUMMARY" -> dashboardSummary();
                 case "ORDER_GET" -> orderDetailPayload();
                 case "BUDGET_GET" -> budgetInfoPayload();
                 case "BUDGET_PROPOSE" -> object();
@@ -966,11 +968,22 @@ class MarketplaceDelayedResponseFxTest {
             return result;
         }
 
+        private JsonObject dashboardSummary() {
+            JsonObject result = object();
+            result.addProperty("requestedActive", 0);
+            result.addProperty("helpedActive", 1);
+            result.addProperty("available", 0);
+            return result;
+        }
+
         private JsonObject profilePayload() {
             JsonObject profile = object();
             profile.addProperty("id", RUNNER_ID.toString());
             profile.addProperty("username", USERNAME);
             profile.addProperty("displayName", "Rani Runner");
+            for (String field : List.of("university", "faculty", "department", "studyProgram", "entryYear", "bio")) {
+                profile.add(field, com.google.gson.JsonNull.INSTANCE);
+            }
             JsonObject wrapper = object();
             wrapper.add("profile", profile);
             return wrapper;

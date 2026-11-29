@@ -48,6 +48,9 @@ import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javafx.application.Platform;
+import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.SimpleDoubleProperty;
+import javafx.beans.value.ObservableDoubleValue;
 import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -68,6 +71,8 @@ import javafx.scene.control.Separator;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.Tooltip;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.FlowPane;
@@ -75,6 +80,7 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -111,6 +117,7 @@ public final class MarketplaceController implements AutoCloseable {
     private final HBox activityRow = new HBox(9);
     private final ProgressIndicator loading = new ProgressIndicator();
     private final Label activity = new Label();
+    private final DoubleProperty viewportHeight = new SimpleDoubleProperty(560);
     private final VBox screenBody = new VBox(16);
     private final Consumer<Presentation> presentationChanged;
     private AuthenticationService.Connection connection;
@@ -171,6 +178,10 @@ public final class MarketplaceController implements AutoCloseable {
 
     public Node view() {
         return view;
+    }
+
+    public void bindViewportHeight(ObservableDoubleValue height) {
+        viewportHeight.bind(height);
     }
 
     public void setOwnerWindow(Window window) {
@@ -358,10 +369,12 @@ public final class MarketplaceController implements AutoCloseable {
     }
 
     private void renderDashboard() {
-        screenBody.getChildren().setAll(pageIntro("Titipan terbaru dari komunitas kampus."),
-                buttonRow(primaryButton("Buat titipan", () -> openForm(false)),
-                        outlineButton("Jelajahi semua", this::showExplore)));
-        GridPane metricGrid = responsiveGrid(16, 16, 720, 480);
+        VBox intro = editorialIntro("Titipan di sekitar kampus",
+                "Minta bantuan belanja atau ambil titipan yang sesuai dengan perjalananmu.");
+        intro.getChildren().add(buttonRow(primaryButton("Buat titipan", () -> openForm(false)),
+                outlineButton("Jelajahi semua", this::showExplore)));
+        GridPane metricGrid = responsiveGrid(12, 10, 325, 220);
+        metricGrid.getStyleClass().add("editorial-stats");
         Label requested = metricValue("—");
         Label helped = metricValue("—");
         Label available = metricValue("—");
@@ -371,12 +384,14 @@ public final class MarketplaceController implements AutoCloseable {
         metricGrid.add(metricCard("Titipan yang saya minta", requested), 0, 0);
         metricGrid.add(metricCard("Titipan yang saya bantu", helped), 1, 0);
         metricGrid.add(metricCard("Titipan tersedia", available), 2, 0);
-        screenBody.getChildren().add(metricGrid);
+        GridPane lead = pairedSections(intro, metricGrid, 780, 55);
+        lead.getStyleClass().add("editorial-lead");
+        screenBody.getChildren().setAll(lead);
 
         Label latestHeading = new Label("Penawaran terbaru");
         latestHeading.getStyleClass().add("section-title");
         screenBody.getChildren().add(latestHeading);
-        GridPane cards = responsiveGrid(16, 16, 920, 560);
+        GridPane cards = responsiveGrid(24, 20, 900, 545);
         screenBody.getChildren().add(cards);
         if (!requireSession()) {
             return;
@@ -409,16 +424,21 @@ public final class MarketplaceController implements AutoCloseable {
                         screenBody.getChildren().add(emptyState("Belum ada titipan tersedia",
                                 "Coba muat ulang nanti, atau buat titipanmu sendiri."));
                     }
-                    reflow(cards, cards.getWidth(), 920, 560);
+                    reflow(cards, cards.getWidth(), 900, 545);
                 }));
-        reflow(metricGrid, 1000, 720, 480);
+        reflow(metricGrid, 350, 325, 220);
     }
 
     private void renderExplore() {
-        screenBody.getChildren().setAll(pageIntro("Temukan titipan yang bisa kamu bantu."),
-                buttonRow(primaryButton("Buat titipan", () -> openForm(false)),
-                        outlineButton("Muat ulang", () -> loadExplore(pageIndex))));
-        GridPane cards = responsiveGrid(16, 16, 920, 560);
+        VBox intro = editorialIntro("Jelajahi titipan",
+                "Bandingkan lokasi pembelian, batas waktu, dan imbalan sebelum membuka detail.");
+        VBox controls = new VBox(buttonRow(primaryButton("Buat titipan", () -> openForm(false)),
+                outlineButton("Muat ulang", () -> loadExplore(pageIndex))));
+        controls.setAlignment(Pos.BOTTOM_LEFT);
+        GridPane lead = pairedSections(intro, controls, 690, 69);
+        lead.getStyleClass().add("editorial-lead");
+        screenBody.getChildren().setAll(lead);
+        GridPane cards = responsiveGrid(24, 20, 900, 545);
         screenBody.getChildren().add(cards);
         screenBody.getChildren().add(pageControls(() -> loadExplore(Math.max(0, pageIndex - 1)),
                 () -> loadExplore(pageIndex + 1)));
@@ -456,7 +476,7 @@ public final class MarketplaceController implements AutoCloseable {
             }
             pageIndex = result.page();
             updatePageControls(result);
-            reflow(cards, cards.getWidth(), 920, 560);
+            reflow(cards, cards.getWidth(), 900, 545);
         }));
     }
 
@@ -465,23 +485,26 @@ public final class MarketplaceController implements AutoCloseable {
         FlowPane filters = new FlowPane(12, 10);
         filters.getStyleClass().add("market-filter-row");
         filters.setAlignment(Pos.CENTER_LEFT);
-        ComboBox<OrderClientService.Scope> scope = new ComboBox<>();
-        scope.getItems().setAll(OrderClientService.Scope.ALL, OrderClientService.Scope.REQUESTED,
-                OrderClientService.Scope.HELPED);
-        scope.setValue(orderScope);
-        scope.setAccessibleText("Jenis hubungan dengan titipan");
-        scope.setCellFactory(list -> new javafx.scene.control.ListCell<>() {
-            @Override protected void updateItem(OrderClientService.Scope item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty || item == null ? null : scopeLabel(item));
-            }
-        });
-        scope.setButtonCell(new javafx.scene.control.ListCell<>() {
-            @Override protected void updateItem(OrderClientService.Scope item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty || item == null ? null : scopeLabel(item));
-            }
-        });
+        HBox roles = new HBox(4);
+        roles.getStyleClass().add("role-tabs");
+        for (OrderClientService.Scope role : OrderClientService.Scope.values()) {
+            ToggleButton tab = new ToggleButton(scopeLabel(role));
+            tab.setSelected(role == orderScope);
+            tab.getStyleClass().add("role-tab");
+            tab.setOnAction(event -> {
+                if (role == orderScope) {
+                    tab.setSelected(true);
+                    return;
+                }
+                orderScope = role;
+                pageIndex = 0;
+                refreshMyOrders();
+                screenBody.lookupAll(".role-tab").stream().filter(node ->
+                        node instanceof ToggleButton button && button.isSelected())
+                        .findFirst().ifPresent(Node::requestFocus);
+            });
+            roles.getChildren().add(tab);
+        }
         ComboBox<OrderClientService.StatusGroup> group = new ComboBox<>();
         group.getItems().setAll(OrderClientService.StatusGroup.ALL, OrderClientService.StatusGroup.ACTIVE,
                 OrderClientService.StatusGroup.HISTORY);
@@ -499,13 +522,6 @@ public final class MarketplaceController implements AutoCloseable {
                 setText(empty || item == null ? null : groupLabel(item));
             }
         });
-        scope.valueProperty().addListener((observable, oldValue, newValue) -> {
-            if (newValue != null && newValue != orderScope) {
-                orderScope = newValue;
-                pageIndex = 0;
-                refreshMyOrders();
-            }
-        });
         group.valueProperty().addListener((observable, oldValue, newValue) -> {
             if (newValue != null && newValue != statusGroup) {
                 statusGroup = newValue;
@@ -513,11 +529,11 @@ public final class MarketplaceController implements AutoCloseable {
                 refreshMyOrders();
             }
         });
-        filters.getChildren().setAll(scope, group, outlineButton("Muat ulang", this::refreshMyOrders));
+        filters.getChildren().setAll(roles, group, outlineButton("Muat ulang", this::refreshMyOrders));
         screenBody.getChildren().add(filters);
         VBox cards = new VBox(0);
         cards.getStyleClass().add("my-order-list");
-        cards.setMaxWidth(1040);
+        cards.setMaxWidth(Double.MAX_VALUE);
         screenBody.getChildren().add(cards);
         screenBody.getChildren().add(pageControls(() -> loadMyOrders(Math.max(0, pageIndex - 1)),
                 () -> loadMyOrders(pageIndex + 1)));
@@ -553,10 +569,7 @@ public final class MarketplaceController implements AutoCloseable {
                     }
                     cards.getChildren().clear();
                     for (OrderListItem item : result.items()) {
-                        VBox row = orderCard(item, () -> openDetail(item.id(), Screen.MY_ORDERS));
-                        row.getStyleClass().add("my-order-row");
-                        row.setMaxWidth(Double.MAX_VALUE);
-                        cards.getChildren().add(row);
+                        cards.getChildren().add(myOrderRow(item, () -> openDetail(item.id(), Screen.MY_ORDERS)));
                     }
                     if (result.items().isEmpty()) {
                         screenBody.getChildren().add(emptyState(statusGroup == OrderClientService.StatusGroup.HISTORY
@@ -866,7 +879,7 @@ public final class MarketplaceController implements AutoCloseable {
         if (!canStartBudgetMutation(order)) return;
         long session = sessionGeneration;
         TextInputDialog dialog = new TextInputDialog("");
-        dialog.initOwner(ownerWindow); dialog.setTitle("Ajukan perubahan anggaran");
+        styleDialog(dialog); dialog.setTitle("Ajukan perubahan anggaran");
         dialog.setHeaderText("Masukkan anggaran belanja baru dalam rupiah.");
         dialog.setContentText("Anggaran (Rp):");
         var answer = dialog.showAndWait();
@@ -1070,16 +1083,21 @@ public final class MarketplaceController implements AutoCloseable {
                 ? pendingReceiptUpload.operationId() : null;
         ImageView preview = new ImageView(image);
         preview.setPreserveRatio(true);
-        preview.setFitWidth(720);
-        preview.setFitHeight(500);
+        double imageWidth = ownerWindow == null ? 680 : Math.min(680, Math.max(320, ownerWindow.getWidth() - 72));
+        preview.setFitWidth(imageWidth);
+        preview.setFitHeight(470);
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.initOwner(ownerWindow);
+        styleDialog(dialog);
+        dialog.getDialogPane().setPrefWidth(imageWidth + 28);
         dialog.setTitle(upload ? "Pratinjau bukti belanja" : "Bukti belanja");
-        VBox content = new VBox(12, preview, new Label(upload ? "Pastikan gambar jelas sebelum disimpan." : "Bukti belanja untuk " + order.title()));
+        Label caption = new Label(upload ? "Pastikan gambar jelas sebelum disimpan." : "Bukti belanja untuk " + order.title());
+        caption.setWrapText(true);
+        VBox content = new VBox(12, preview, caption);
         content.setPadding(new Insets(14));
         dialog.getDialogPane().setContent(content);
         ButtonType save = new ButtonType(upload ? "Unggah bukti" : "Simpan salinan", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
-        dialog.getDialogPane().getButtonTypes().addAll(save, ButtonType.CANCEL);
+        dialog.getDialogPane().getButtonTypes().addAll(save,
+                new ButtonType("Batal", javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE));
         var choice = dialog.showAndWait();
         if (!isVisibleOrderDetail(order.id(), expectedSession, expectedNavigation)) {
             clearUnsentReceiptUpload(stagedUploadId);
@@ -1592,27 +1610,37 @@ public final class MarketplaceController implements AutoCloseable {
     }
 
     private void renderMessages() {
-        screenBody.getChildren().setAll(pageIntro("Percakapan bersama peserta titipan."));
+        screenBody.getChildren().clear();
         addNoticeAtTop();
 
         VBox conversations = new VBox(0);
         conversations.getStyleClass().add("message-order-list");
         VBox conversationListPanel = new VBox(10);
         conversationListPanel.getStyleClass().add("message-list-panel");
-        conversationListPanel.setPrefWidth(290);
-        conversationListPanel.setMinWidth(220);
+        conversationListPanel.setPrefWidth(270);
+        conversationListPanel.setMinWidth(182);
+        conversationListPanel.setMaxWidth(270);
         Label listHeading = sectionHeading("Percakapan");
-        listHeading.getStyleClass().add("market-detail-section-heading");
-        conversationListPanel.getChildren().addAll(
-                new HBox(8, listHeading, outlineButton("Muat ulang", this::showMessages)), conversations);
+        listHeading.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(listHeading, Priority.ALWAYS);
+        Button reload = outlineButton("", this::showMessages);
+        reload.setGraphic(new IconGlyph("refresh", "#615B54"));
+        reload.setAccessibleText("Muat ulang percakapan");
+        reload.setTooltip(new Tooltip("Muat ulang percakapan"));
+        HBox listHeader = new HBox(6, listHeading, reload);
+        listHeader.setAlignment(Pos.CENTER_LEFT);
+        ScrollPane listScroll = messageScroll(conversations);
+        VBox.setVgrow(listScroll, Priority.ALWAYS);
+        conversationListPanel.getChildren().addAll(listHeader, listScroll);
 
-        VBox conversation = new VBox(12);
+        VBox conversation = new VBox(10);
         conversation.getStyleClass().add("message-conversation");
-        conversation.setMinWidth(300);
-        HBox split = new HBox(18);
+        conversation.setMinWidth(0);
+        HBox split = new HBox(16, conversationListPanel, conversation);
         split.getStyleClass().add("message-split-pane");
+        split.setFillHeight(true);
+        split.prefHeightProperty().bind(javafx.beans.binding.Bindings.max(285, viewportHeight.subtract(114)));
         HBox.setHgrow(conversation, Priority.ALWAYS);
-        split.getChildren().addAll(conversationListPanel, conversation);
         screenBody.getChildren().add(split);
         loadMessageOrders(conversations);
 
@@ -1629,45 +1657,43 @@ public final class MarketplaceController implements AutoCloseable {
         Label title = new Label(selected.title());
         title.setWrapText(true);
         title.getStyleClass().add("market-page-heading");
-        Label code = new Label("Kode titipan · " + selected.publicCode());
-        code.getStyleClass().add("body-secondary");
-        context.getChildren().addAll(title, code);
-        pageHeader.getChildren().add(context);
+        String participant = messageParticipant(selected);
+        Label identity = new Label(participant + " · " + statusLabel(selected.status()));
+        identity.setWrapText(true);
+        identity.getStyleClass().add("body-secondary");
+        context.getChildren().addAll(title, identity);
+        pageHeader.getChildren().addAll(participantIcon(), context);
+        pageHeader.getStyleClass().add("conversation-heading");
         conversation.getChildren().add(pageHeader);
 
         VBox history = new VBox(10);
         history.getStyleClass().add("message-history");
         history.setFillWidth(true);
-        ScrollPane scroll = new ScrollPane(history);
-        scroll.setFitToWidth(true);
-        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        scroll.setPrefViewportHeight(360);
-        scroll.setMinHeight(220);
+        ScrollPane scroll = messageScroll(history);
+        scroll.getStyleClass().add("message-history-scroll");
         VBox.setVgrow(scroll, Priority.ALWAYS);
         TextArea composer = new TextArea();
         composer.setId("messageComposer");
         composer.setPromptText("Tulis pesan untuk peserta titipan…");
         composer.setAccessibleText("Pesan untuk " + selected.title());
         composer.setWrapText(true);
-        composer.setPrefRowCount(3);
-        composer.setMaxHeight(92);
+        composer.setPrefRowCount(2);
+        composer.setMinWidth(0);
+        composer.setMaxHeight(78);
         boolean terminal = orderTerminal(selected.status());
-        Label guidance = new Label(terminal
-                ? "Riwayat percakapan tetap tersedia untuk titipan ini."
-                : "Gunakan chat untuk menyepakati koordinasi titipan.");
-        guidance.setWrapText(true);
-        guidance.getStyleClass().add("body-secondary");
         Button send = primaryButton("Kirim pesan", () -> submitMessage(selected.id(), composer, history));
+        send.setMinWidth(Region.USE_PREF_SIZE);
         send.setAccessibleText("Kirim pesan untuk titipan " + selected.title());
-        HBox composerActions = new HBox(10);
+        HBox composerActions = new HBox(10, composer, send);
+        composerActions.getStyleClass().add("conversation-composer");
         composerActions.setAlignment(Pos.CENTER_RIGHT);
-        composerActions.getChildren().add(send);
+        HBox.setHgrow(composer, Priority.ALWAYS);
         if (terminal) {
             composer.setDisable(true);
             composer.setPromptText("Titipan selesai; pesan baru tidak tersedia.");
-            composerActions.getChildren().clear();
+            composerActions.getChildren().remove(send);
         }
-        conversation.getChildren().addAll(scroll, guidance, composer, composerActions);
+        conversation.getChildren().addAll(scroll, composerActions);
         if (currentPendingMessage() != null && currentPendingMessage().orderId().equals(selected.id())) {
             PendingMessage pending = currentPendingMessage();
             VBox retry = new VBox(8);
@@ -1701,6 +1727,26 @@ public final class MarketplaceController implements AutoCloseable {
         loadConversation(selected.id(), history, scroll);
     }
 
+    private String messageParticipant(OrderListItem order) {
+        return orders.actorId().equals(order.requesterId())
+                ? Objects.requireNonNullElse(order.runnerDisplayName(), "Runner") : order.requesterDisplayName();
+    }
+
+    private static Node participantIcon() {
+        StackPane avatar = new StackPane(new IconGlyph("user", "#8D3021"));
+        avatar.getStyleClass().add("participant-icon");
+        return avatar;
+    }
+
+    private static ScrollPane messageScroll(Node content) {
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.getStyleClass().add("content-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setMinHeight(54);
+        return scroll;
+    }
+
     private void loadMessageOrders(VBox target) {
         if (!requireSession()) return;
         long session = sessionGeneration;
@@ -1725,25 +1771,29 @@ public final class MarketplaceController implements AutoCloseable {
                         return;
                     }
                     for (OrderListItem item : eligible) {
-                        String participant = orders.actorId().equals(item.requesterId())
-                                ? Objects.requireNonNullElse(item.runnerDisplayName(), "Runner")
-                                : item.requesterDisplayName();
+                        String participant = messageParticipant(item);
                         Button open = new Button();
                         open.setMaxWidth(Double.MAX_VALUE);
+                        open.setPrefHeight(62);
+                        open.setMaxHeight(Region.USE_PREF_SIZE);
                         open.setAccessibleText("Buka percakapan titipan " + item.title() + " dengan " + participant);
                         open.getStyleClass().add("message-order-card");
                         if (selectedMessageOrderId != null && selectedMessageOrderId.equals(item.id())) {
                             open.getStyleClass().add("selected");
                         }
-                        VBox content = new VBox(5);
+                        VBox content = new VBox(3);
+                        Label person = new Label(participant);
+                        person.setMinWidth(0);
+                        person.getStyleClass().add("message-participant");
                         Label orderTitle = new Label(item.title());
-                        orderTitle.setWrapText(true);
-                        orderTitle.getStyleClass().add("card-title");
-                        Label context = new Label(item.publicCode() + " · " + participant + " · " + statusLabel(item.status()));
-                        context.setWrapText(true);
-                        context.getStyleClass().add("body-secondary");
-                        content.getChildren().addAll(orderTitle, context);
-                        open.setGraphic(content);
+                        orderTitle.setMinWidth(0);
+                        orderTitle.getStyleClass().add("body-secondary");
+                        content.getChildren().addAll(person, orderTitle);
+                        HBox row = new HBox(10, participantIcon(), content);
+                        row.setAlignment(Pos.CENTER_LEFT);
+                        row.setFillHeight(false);
+                        open.setGraphic(row);
+                        open.setTooltip(new Tooltip(participant + " · " + item.title()));
                         open.setOnAction(event -> {
                             selectedMessageOrder = item;
                             selectedMessageOrderId = item.id();
@@ -1987,18 +2037,23 @@ public final class MarketplaceController implements AutoCloseable {
                         summary.setWrapText(true);
                         summary.getStyleClass().add("body-secondary");
                         card.getChildren().addAll(top, title, summary);
+                        FlowPane actions = new FlowPane(8, 4);
+                        actions.getStyleClass().add("notification-actions");
+                        card.getChildren().add(actions);
                         if (!read && !notificationId.isBlank()) {
                             Button markRead = outlineButton("Tandai sudah dibaca",
                                     () -> markNotificationRead(notificationId));
+                            markRead.getStyleClass().add("text-action");
                             markRead.setAccessibleText("Tandai notifikasi " + title.getText() + " sudah dibaca");
-                            card.getChildren().add(markRead);
+                            actions.getChildren().add(markRead);
                         }
                         if (!orderId.isBlank()) {
                             Button open = outlineButton("Lihat titipan", () -> {
                                 try { openDetail(UUID.fromString(orderId), Screen.NOTIFICATIONS); }
                                 catch (IllegalArgumentException ignored) { showNotice("Notifikasi tidak dapat dibuka.", true); }
                             });
-                            card.getChildren().add(open);
+                            open.getStyleClass().add("text-action");
+                            actions.getChildren().add(open);
                         }
                         list.getChildren().add(card);
                     }
@@ -2149,10 +2204,10 @@ public final class MarketplaceController implements AutoCloseable {
 
     private static String notificationColor(String kind) {
         return switch (kind) {
-            case "MESSAGE" -> "#2620A4";
-            case "RECEIPT" -> "#157347";
-            case "BUDGET" -> "#92520F";
-            default -> "#4D46D4";
+            case "MESSAGE" -> "#3C5B65";
+            case "RECEIPT" -> "#30634C";
+            case "BUDGET" -> "#815015";
+            default -> "#A63E2C";
         };
     }
 
@@ -2233,28 +2288,27 @@ public final class MarketplaceController implements AutoCloseable {
         if (!form.stale) {
             addNoticeAtTop();
         }
-        VBox panel = new VBox(15);
-        panel.getStyleClass().add("form-panel");
-        panel.setMaxWidth(960);
-        panel.getChildren().add(sectionHeading("Barang dan lokasi"));
-        form.titleField = field(panel, "Nama barang atau titipan", "title", form.title, "Contoh: Kopi dan roti");
+        VBox itemSection = formSection("Barang dan lokasi");
+        VBox deliverySection = formSection("Pengantaran");
+        VBox costSection = formSection("Perkiraan biaya");
+        VBox deadlineSection = formSection("Batas waktu");
+        form.titleField = field(itemSection, "Nama barang atau titipan", "title", form.title, "Contoh: Kopi dan roti");
         form.titleField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.title = newValue;
             form.touch();
         });
-        form.detailsField = area(panel, "Rincian", "details", form.details, 3);
+        form.detailsField = area(itemSection, "Rincian", "details", form.details, 3);
         form.detailsField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.details = newValue;
             form.touch();
         });
-        form.locationField = field(panel, "Lokasi pembelian", "purchaseLocation", form.purchaseLocation,
+        form.locationField = field(itemSection, "Lokasi pembelian", "purchaseLocation", form.purchaseLocation,
                 "Contoh: Kantin Fakultas Teknik");
         form.locationField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.purchaseLocation = newValue;
             form.touch();
         });
-        panel.getChildren().add(sectionHeading("Pengantaran"));
-        form.addressField = field(panel, "Alamat pengantaran pribadi", "privateDeliveryAddress",
+        form.addressField = field(deliverySection, "Alamat pengantaran pribadi", "privateDeliveryAddress",
                 form.privateAddress, "Hanya terlihat oleh pihak yang bertransaksi");
         form.addressField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.privateAddress = newValue;
@@ -2262,19 +2316,18 @@ public final class MarketplaceController implements AutoCloseable {
         });
         Label privacy = new Label("Alamat ini tidak ditampilkan di penawaran umum.");
         privacy.getStyleClass().add("field-hint");
-        panel.getChildren().add(privacy);
-        form.notesField = area(panel, "Catatan untuk runner", "notes", form.notes, 2);
+        deliverySection.getChildren().add(privacy);
+        form.notesField = area(deliverySection, "Catatan untuk runner", "notes", form.notes, 2);
         form.notesField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.notes = newValue;
             form.touch();
         });
-        panel.getChildren().add(sectionHeading("Perkiraan biaya"));
-        form.budgetField = field(panel, "Anggaran belanja (Rp)", "budgetMinor", form.budget, "Angka bulat, tanpa titik");
+        form.budgetField = field(costSection, "Anggaran belanja (Rp)", "budgetMinor", form.budget, "Angka bulat, tanpa titik");
         form.budgetField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.budget = newValue;
             form.touch();
         });
-        form.feeField = field(panel, "Imbalan runner (Rp)", "feeMinor", form.fee, "Boleh 0");
+        form.feeField = field(costSection, "Imbalan runner (Rp)", "feeMinor", form.fee, "Boleh 0");
         form.feeField.textProperty().addListener((observable, oldValue, newValue) -> {
             form.fee = newValue;
             form.touch();
@@ -2287,8 +2340,7 @@ public final class MarketplaceController implements AutoCloseable {
         form.feeField.textProperty().addListener((observable, oldValue, newValue) -> {
             updateDraftEstimate(form, estimate);
         });
-        panel.getChildren().add(estimate);
-        panel.getChildren().add(sectionHeading("Batas waktu"));
+        costSection.getChildren().add(estimate);
         HBox deadlineRow = new HBox(12);
         deadlineRow.setAlignment(Pos.CENTER_LEFT);
         VBox dateBox = new VBox(6);
@@ -2312,8 +2364,12 @@ public final class MarketplaceController implements AutoCloseable {
         timeBox.getChildren().addAll(timeLabel, form.deadlineTime);
         HBox.setHgrow(dateBox, Priority.ALWAYS);
         deadlineRow.getChildren().addAll(dateBox, timeBox);
-        panel.getChildren().add(deadlineRow);
-        screenBody.getChildren().add(panel);
+        deadlineSection.getChildren().add(deadlineRow);
+        VBox mainFields = new VBox(18, itemSection, deliverySection);
+        VBox terms = new VBox(18, costSection, deadlineSection);
+        GridPane formLayout = pairedSections(mainFields, terms, 830, 59);
+        formLayout.setMaxWidth(1180);
+        screenBody.getChildren().add(formLayout);
         FlowPane buttons = buttonRow(primaryButton(edit ? "Simpan perubahan" : "Publikasikan titipan",
                         () -> saveForm(form, edit)),
                 outlineButton("Kembali", this::goBack));
@@ -2324,6 +2380,12 @@ public final class MarketplaceController implements AutoCloseable {
                     ? "Coba muat ulang dari server" : "Gunakan versi terbaru (ganti perubahan lokal)",
                     canonicalRefreshRequired ? this::refreshCurrentOrder : this::reloadEditDraft));
         }
+    }
+
+    private VBox formSection(String title) {
+        VBox section = new VBox(8, sectionHeading(title));
+        section.getStyleClass().add("editorial-form-section");
+        return section;
     }
 
     private TextField field(VBox panel, String label, String id, String value, String prompt) {
@@ -3018,6 +3080,8 @@ public final class MarketplaceController implements AutoCloseable {
         activity.setText(active ? text : "");
         activity.setVisible(active);
         activity.setManaged(active);
+        activityRow.setManaged(active);
+        activityRow.setVisible(active);
         busy = active;
         screenBody.setDisable(active);
         checkOutcomeButton.setDisable(active);
@@ -3059,8 +3123,9 @@ public final class MarketplaceController implements AutoCloseable {
         VBox card = new VBox(7);
         card.getStyleClass().add("metric-card");
         Label heading = new Label(label);
+        heading.setWrapText(true);
         heading.getStyleClass().add("metric-title");
-        card.getChildren().addAll(heading, value);
+        card.getChildren().addAll(value, heading);
         return card;
     }
 
@@ -3071,9 +3136,9 @@ public final class MarketplaceController implements AutoCloseable {
     }
 
     private VBox orderCard(OrderListItem order, Runnable open) {
-        VBox card = new VBox(10);
+        VBox card = new VBox(8);
         card.getStyleClass().add("order-card");
-        card.setMaxWidth(720);
+        card.setMaxWidth(460);
         HBox heading = new HBox(8);
         heading.setAlignment(Pos.TOP_LEFT);
         Label title = new Label(order.title());
@@ -3086,7 +3151,7 @@ public final class MarketplaceController implements AutoCloseable {
         Label place = new Label(order.purchaseLocation());
         place.setWrapText(true);
         place.getStyleClass().add("body-secondary");
-        HBox location = new HBox(7, new IconGlyph("pin", "#586379"), place);
+        HBox location = new HBox(7, new IconGlyph("pin", "#615B54"), place);
         location.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(place, Priority.ALWAYS);
         Label deadline = new Label("Batas: " + formatDeadline(order.deadlineMs()));
@@ -3097,10 +3162,76 @@ public final class MarketplaceController implements AutoCloseable {
         Label requester = new Label("Peminta: " + order.requesterDisplayName());
         requester.setWrapText(true);
         requester.getStyleClass().add("field-hint");
-        Button detail = outlineButton("Detail", open);
-        detail.setAccessibleText("Detail titipan " + order.title());
-        card.getChildren().setAll(heading, location, deadline, amounts, requester, detail);
+        Button detail = listingDetail(order, open);
+        Region space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        HBox footer = new HBox(8, amounts, space, detail);
+        footer.setAlignment(Pos.CENTER_LEFT);
+        footer.getStyleClass().add("listing-footer");
+        card.getChildren().setAll(heading, location, deadline, requester, footer);
         return card;
+    }
+
+    private Button listingDetail(OrderListItem order, Runnable open) {
+        Button detail = outlineButton("Detail", open);
+        detail.getStyleClass().add("text-action");
+        detail.setGraphic(new IconGlyph("arrow-right", "#8D3021"));
+        detail.setContentDisplay(javafx.scene.control.ContentDisplay.RIGHT);
+        detail.setAccessibleText("Detail titipan " + order.title());
+        return detail;
+    }
+
+    private Node myOrderRow(OrderListItem order, Runnable open) {
+        Label title = new Label(order.title());
+        title.setWrapText(true);
+        title.getStyleClass().add("card-title");
+        Label location = new Label(order.purchaseLocation() + " · " + formatDeadline(order.deadlineMs()));
+        location.setWrapText(true);
+        location.getStyleClass().add("body-secondary");
+        VBox identity = new VBox(4, title, location);
+        identity.setMinWidth(0);
+        Label status = new Label(statusLabel(order.status()));
+        status.getStyleClass().addAll("status-pill", statusClass(order.status()));
+        Button detail = listingDetail(order, open);
+        FlowPane controls = new FlowPane(12, 6, status, amountLabel("Belanja", order.budgetMinor()),
+                amountLabel("Imbalan", order.feeMinor()), detail);
+        controls.setPrefWrapLength(300);
+        controls.setAlignment(Pos.CENTER_LEFT);
+        GridPane row = pairedSections(identity, controls, 680, 50);
+        row.getStyleClass().add("my-order-row");
+        return row;
+    }
+
+    private static GridPane pairedSections(Node first, Node second, double breakpoint, double firstShare) {
+        GridPane grid = new GridPane();
+        grid.setHgap(24);
+        grid.setVgap(12);
+        grid.setMinWidth(0);
+        grid.getChildren().addAll(first, second);
+        grid.getColumnConstraints().add(percentColumn(100));
+        GridPane.setRowIndex(second, 1);
+        grid.widthProperty().addListener((observable, oldWidth, width) -> {
+            boolean stacked = width.doubleValue() < breakpoint;
+            if (stacked == (grid.getColumnConstraints().size() == 1)) return;
+            if (stacked) {
+                grid.getColumnConstraints().setAll(percentColumn(100));
+            } else {
+                grid.getColumnConstraints().setAll(percentColumn(firstShare), percentColumn(100 - firstShare));
+            }
+            GridPane.setColumnIndex(second, stacked ? 0 : 1);
+            GridPane.setRowIndex(second, stacked ? 1 : 0);
+        });
+        return grid;
+    }
+
+    private static VBox editorialIntro(String headline, String description) {
+        Label title = new Label(headline);
+        title.setWrapText(true);
+        title.getStyleClass().add("editorial-display");
+        Label detail = new Label(description);
+        detail.setWrapText(true);
+        detail.getStyleClass().add("editorial-description");
+        return new VBox(12, title, detail);
     }
 
     private VBox historyRow(OrderHistoryEntry entry) {
@@ -3382,9 +3513,9 @@ public final class MarketplaceController implements AutoCloseable {
 
     private String scopeLabel(OrderClientService.Scope value) {
         return switch (value) {
-            case ALL -> "Semua hubungan";
-            case REQUESTED -> "Titipan yang saya minta";
-            case HELPED -> "Titipan yang saya bantu";
+            case ALL -> "Semua";
+            case REQUESTED -> "Saya minta";
+            case HELPED -> "Saya bantu";
         };
     }
 

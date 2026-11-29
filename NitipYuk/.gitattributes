@@ -1,4 +1,5 @@
 /mvnw text eol=lf
 /mvnw.cmd text eol=crlf
 client/src/main/resources/image/brand/*.svg -text
+docs/design/brand-v0.4/*.svg -text
 client/src/main/resources/fonts/plus-jakarta-sans/OFL.txt -text

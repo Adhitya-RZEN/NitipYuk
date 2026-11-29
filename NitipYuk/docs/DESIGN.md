@@ -1,66 +1,47 @@
-# Design baseline — Editorial Community Marketplace (Brand Identity v0.4)
+# NitipYuk visual design v0.6
 
-## Visual direction
-The approved post-QA direction is an Editorial Community Marketplace. The supplied Cosplay Asik catalog and marketplace screenshots are the primary layout reference: warm neutral canvas, horizontal top navigation, typography-led hierarchy, generous but purposeful whitespace, thin dividers, and an open marketplace grid. LONOS remains a secondary reference for consistent listing groups, fee/price hierarchy, and detail composition. Brio remains a secondary reference for restrained controls and clear interaction states; it no longer defines the dashboard or shell. Adapt these references to a functional desktop client. Do not copy their logos, photography, oversized landing-page hero, overlapping text, or exact proprietary imagery. Read the original images in design/references directly; see SOURCE_MANIFEST. The Purple palette remains approved and unchanged.
+## Editorial community marketplace
 
-Brand Identity v0.4: NitipYuk; tagline “Titip mudah, bantu sesama.” Friendly, trustworthy, practical and youthful. The approved custom N-Bag wordmark replaces the generic shopping-bag logo. Use the supplied primary wordmark for the expanded sidebar, monochrome wordmark on the compact status strip, and app icon at compact sizes. Preserve the source SVG files byte-for-byte. Do not redraw the N-Bag mark or replace it with generic bag artwork. Native Windows title bar; avoid custom chrome. Light only P0/P1, dark mode P2.
+The supplied Cosplay Asik home and catalog captures guide the current production client. The layout uses a clear display headline, open statistics, ruled listing sections, a rust call to action, and a quieter neutral background. The application keeps native Windows chrome and fits the normal desktop workflow into the first viewport. Listings use their existing location, deadline, budget and fee. They can be read and compared without photos.
 
-The three user-supplied brand assets are stored at `client/src/main/resources/image/brand/` and SHA-256 verified:
+## Brand and tokens
 
-| Asset | SHA-256 |
+The production wordmark, monochrome mark and compact app icon are in \`client/src/main/resources/image/brand/\`. Only paint values changed. The renderer continues to load the same N-Bag paths, view boxes, rectangles and gradient coordinates. Byte-identical v0.4 files are archived in \`docs/design/brand-v0.4/\`.
+
+The Cosplay Asik source was unavailable in this workspace. The canvas, muted surface, rule, ink and rust values were sampled directly from the supplied home and catalog images.
+
+| Role | Color |
 |---|---|
-| `nitipyuk-primary.svg` | `6A2494F279252D37B1B1B190A67E917008C6C8409FD736DC7C43F5F906039B69` |
-| `nitipyuk-monochrome.svg` | `74B94BFEEC2C8E83D77C8BD47159180EA7164B1E0F2B5859280A0EA499F1BE02` |
-| `nitipyuk-app-icon.svg` | `4E7BD7C00539220D12758CFD62011C7138DF73152746A71CDD2AFAB1DA51522C` |
+| Canvas | \`#FAF8F2\` |
+| Raised surface | \`#FFFEFA\` |
+| Muted surface | \`#EEEBE2\` |
+| Divider | \`#D1CCC1\` |
+| Control border | \`#AFA395\` |
+| Ink | \`#282525\` |
+| Secondary ink | \`#615B54\` |
+| Rust action | \`#A63E2C\` |
+| Pressed rust | \`#803020\` |
+| Selected tint | \`#F4E5DD\` |
+| Message | \`#3C5B65\` |
+| Receipt and success | \`#30634C\` |
+| Budget and attention | \`#815015\` |
+| Error | \`#A12E27\` |
 
-JavaFX `Image` does not decode SVG. `id.nitipyuk.client.ui.brand.BrandSvgView` renders these supplied files directly with JavaFX `SVGPath` and JavaFX gradients. Its narrow parser handles the SVG path, even-odd fill, rectangle, translation/scale, and user-space linear-gradient features used by the supplied assets; it adds no SVG dependency and retains each original source. Other, unrelated SVG syntax is intentionally unsupported.
+Plus Jakarta Sans remains the bundled typeface at weights 400, 500, 600 and 700. Outfit and Inter were considered. Licensed local copies were unavailable. The type scale uses a 49 px display headline (38 px compact), 34 px page titles, 17–23 px section titles and 13–15 px body text. Use the bundled OFL license under \`client/src/main/resources/fonts/plus-jakarta-sans/\`.
 
-Typography is Plus Jakarta Sans static TrueType, weights 400/500/600/700. Files are pinned to the official Tokotype `2.7.1` release and bundled under `client/src/main/resources/fonts/plus-jakarta-sans/` with `OFL.txt`. Source: [Plus Jakarta Sans 2.7.1 static fonts](https://github.com/tokotype/PlusJakartaSans/tree/2.7.1/fonts/ttf) · [OFL 1.1](https://github.com/tokotype/PlusJakartaSans/blob/2.7.1/OFL.txt). SHA-256:
+Normal text contrast for the sampled pairs is 14.31:1 for ink on canvas, 6.31:1 for secondary ink on canvas, 5.62:1 for secondary ink on the muted surface and 6.22:1 for the light primary button label on rust.
 
-| File | SHA-256 |
-|---|---|
-| `PlusJakartaSans-Regular.ttf` | `6BCFBB10639B8A206B4F8A0A1A29459E7255B1481C95E20D587DD1F1A4B24646` |
-| `PlusJakartaSans-Medium.ttf` | `8E60A920AF7FCC9D9E2768AAA51C8595A1C72A9FF3DA87C216A319023158EBF2` |
-| `PlusJakartaSans-SemiBold.ttf` | `DE75DDB3917C5A3F2B7D0CD65FCF63795710F2E1FD944199A73A01731E66FD43` |
-| `PlusJakartaSans-Bold.ttf` | `14972F80FB151F32FB7129C6AD1893F6DD2A9D8BAC30C40508C99E7F289B6682` |
-| `OFL.txt` | `995C7199CAB65954F545996326755DAEE7B63CC6B42B06C13DA1F9502AB08A99` |
+## Layout and interaction
 
-## Tokens
-| Color scale | HEX |
-|---|---|
-| Purple 10 | #EFEFFF |
-| Purple 20 | #D9D7FF |
-| Purple 30 | #BDB8FF |
-| Purple 40 | #A7A1FC |
-| Purple 50 | #928BFB |
-| Purple 60 | #665FE1 |
-| Purple 70 | #4D46D4 |
-| Purple 80 | #3C30BD |
-| Purple 90 | #2620A4 |
-| Purple 100 | #240A8E |
-
-Primary #4D46D4; hover #3C30BD; pressed #2620A4; accent #665FE1; warm canvas #F8F6F1; Purple 10 #EFEFFF for selected/soft-purple states; white #FFFFFF; border #E2E4EC; text #172036; secondary #657087. The warm canvas is a surface treatment, not a replacement for any Purple token. Purple 20 is for selected states and illustrations, not normal text. Accent use sparingly. Status palette:
-| State | Label | Foreground | Background |
-|---|---|---|---|
-| OPEN | Tersedia | #4D46D4 | #EFEFFF |
-| ACCEPTED | Diterima runner | #3157B7 | #E8EEFF |
-| PURCHASING | Sedang dibeli | #92520F | #FFF3DB |
-| DELIVERING | Sedang diantar | #4D46D4 | #EFEFFF |
-| DELIVERED | Menunggu konfirmasi | #92520F | #FFF3DB |
-| COMPLETED | Selesai | #157347 | #E4F5EB |
-| CANCELLED | Dibatalkan | #B42332 | #FDEBEC |
-| EXPIRED | Kedaluwarsa | #657087 | #F1F2F5 |
-
-Normal text contrast >=4.5:1; verify all rendered foreground/background pairs and focus indicators; replace low-contrast pair only with documented token adjustment. Do not rely on color alone. Green reserved for success/connection, red errors, amber attention. Typography: display 32 bold, page title 28 bold, section 20 semibold, card 16 semibold, body/button 14, supporting 13, caption 12 (logical px, adapt to screen). Spacing 4/8/12/16/20/24/32/48; input 44, button 40; radius 4–8 for controls and separators, larger radii only for task-focused panels; 72 px horizontal top navigation, 28 px status bar, consistent 24–32 px page gutters; no persistent sidebar. Minimal shadow, border only where helpful. Subtle transitions 120–200 ms, not required to complete task. CSS JavaFX looked-up colors and style classes; not browser CSS.
-
-Contrast adjustment for the JavaFX foundation: secondary text #657087 measures 4.61:1 on the warm #F8F6F1 canvas. Use #586379 where a rendered surface needs extra contrast. Purple 10 remains a soft selected-state surface and is not used as the default workspace. The base palette and primary Purple tokens remain unchanged.
-
-## Layout & navigation
-Use a single main window with a horizontal top navigation: Beranda, Jelajahi, Pesanan Saya, Pesan, Notifikasi, Profil, and Keluar. Each destination has a recognizable icon, an accessible name, a distinct active state, and a separate visible keyboard-focus state. At compact widths, retain the same controls as labeled icons with accessible text; keep primary actions and search discoverable when available.
-
-Dashboard uses server-authoritative active-request, active-help, and available-offer totals as open typographic statistics separated by fine rules. Show a short set of current campus-area offers in an editorial grid whose columns and card widths respond to available content width. Cards remain complete without photos; do not require product imagery or invent a production category field. Explore uses the same grouping, spacing, search and detail actions. Keep detail actions outlined and costs easy to compare.
-
-My Orders is a flat list with light row separators and contextual controls. Order detail groups related information, separates the cost summary, and restricts private delivery information to authorized participants. Messages use a split conversation list and history/composer pane. Notifications use distinct semantic icons and colors plus readable Belum dibaca / Dibaca states; state must not rely on color alone. Profile presents identity and optional campus biodata in a clear form; university, faculty, department, study program, entry year, and short bio are owner-only and private by default. Forms use explicit labels and inline validation. Avoid nested CardViews, redundant titles, decorative hero panels, and duplicate branding.
+- **Navigation** uses the N-Bag wordmark, an underlined active destination and a separate focus outline. Compact windows use the supplied app mark and icon navigation with accessible names. The account menu exposes Profile and Sign out.
+- **Home** pairs the editorial headline and task actions with three open server totals. Below, the latest offers use a ruled, width-aware grid with a shared price and detail footer.
+- **Explore** uses a collection heading and the same listing grid. The grid reflows as available width changes and keeps budget and fee distinct.
+- **My Orders** uses relationship tabs, a status selector and full-width ruled rows. Title and location sit beside status, amounts and the contextual detail action when space allows. Compact rows place the identity above the secondary fields.
+- **Messaging** gives the participant list and history independent scrolling. The selected conversation identifies the other party and the order. The composer sits below the history and remains reachable in the normal view as the Stage shrinks. Existing recovery notices and controls remain available through page scrolling.
+- **Notifications** use compact ruled rows. Order, message, receipt and budget have distinct colors and icons, with explicit read and unread labels.
+- **Profile** opens in read mode. The owner can enter a separate editor, cancel local edits, or save through the existing validation and profile update path. The optional campus fields stay private.
+- **Create and Edit** group item and delivery fields alongside budget and deadline at wide sizes. **Order Detail** uses ruled information sections and a distinct cost summary. Both adapt to a single column as needed.
+- Controls use restrained borders and visible keyboard focus. Status and read state are always conveyed by text in addition to color.
 
 ### Original screen IDs (Phase 02)
 | ID | Screen | Priority |
@@ -84,7 +65,13 @@ Requester: create → publish (confirmed by server) → monitor → confirm deli
 ## JavaFX layout and resources
 Use the production JavaFX BorderPane shell with a horizontal top navigation, responsive GridPane/FlowPane marketplace layout, flat order rows, split message pane, scrollable detail/forms, dialogs and reusable status/notice components. Keep FXML/controller/service separation. Resources are grouped under client/src/main/resources/id/nitipyuk/client/ui/, fonts/plus-jakarta-sans/, and image/brand/. Load the local fonts before applying JavaFX CSS. Use consistent, recognizable icons and no runtime remote assets. Avoid a custom UI framework and decorative animation. Keep navigation usable at 1280×800 and at compact widths; preserve visible search when it is available and keep all content scrollable. Verify the supported display sizes and scaling where available.
 
-## Review evidence
+## v0.6 production review
+
+The real JavaFX Stage walkthrough used three synthetic accounts with TCP on loopback and an isolated SQLite database. It exercised the account menu, private profile read/edit/save, relationship tabs, order creation and acceptance, chat, notification read state, budget approval and receipt transfer. The chat check asserted that the composer fit in its viewport at both sizes. The visual pass corrected an oversized conversation row, a clipped Send label and a receipt preview whose image exceeded the styled dialog width.
+
+Local captures are under \`client/evidence/v06/production/\`. The 1426×863 captures include \`v06-home-populated.png\`, \`v06-explore-wide.png\`, \`m4-chat-requester-wide.png\`, and \`post-qa-profile-wide.png\`. Compact examples are \`v06-explore-compact.png\` (796×723) and \`v06-chat-compact.png\` (796×663). The preceding revision's production captures are under \`client/evidence/post-qa-refinement/javafx-production/\`. The screenshots are JavaFX scene snapshots. Native traversal, 150% scaling and additional display setups were outside this pass.
+
+## Historical review evidence
 The original Brio, LONOS and Purple palette images were inspected directly. The preview-only entry point `id.nitipyuk.client.ui.DesignPreviewApplication` loads synthetic fixtures from the isolated `id.nitipyuk.client.ui.preview` package. It is visibly titled “Pratinjau desain”; the preview footer states that sample data is not saved. The smoke/production entry point does not import preview fixtures or show sample records. Launch the preview with the pinned Maven JavaFX plugin's `javafx:run` goal targeting `id.nitipyuk.client.ui.DesignPreviewApplication`.
 
 The original WP-03 baseline preview was reviewed from JavaFX scene snapshots on Windows with a 1344 × 792 logical work area and `Stage.getOutputScaleX/Y() = 1.25` (125%). The preview clamps the outer JavaFX Stage to the available visual bounds before showing it, then centers the initial stage. The captured wide Stage was at (32, 0), 1280 × 792, with `withinAvailable=true`; its client scene was 1266 × 754, rasterized to 1582 × 944. The capture harness then resized the Stage at the same left edge (x=32): at 1024 × 700, the 1010 × 662 scene keeps the compact sidebar and search field; at the pre-refinement 960 × 700 baseline, the 946 × 662 scene hid search and stacked cards. This is left-anchored programmatic resizing in the capture harness; it is not a product auto-centering rule. All six baseline Stage bounds reported `withinAvailable=true`. Captures use the actual running FXML scene, CSS, loaded Plus Jakarta Sans fonts, supplied SVG assets and synthetic preview fixtures; native window chrome is outside the scene snapshots. The focus screenshot shows the primary action's visible focus treatment with the JavaFX scene reporting that button as its focus owner. Native UI automation did not expose the JavaFX stage, so actual Tab-key traversal was not driven; traversal order remains a verification limitation. No 150% display was available in this session.

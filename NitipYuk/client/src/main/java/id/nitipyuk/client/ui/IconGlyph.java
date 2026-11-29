@@ -17,6 +17,7 @@ public final class IconGlyph extends Group {
     private static final String BAG = "M5 8h14l1 13H4z M8 8a4 4 0 0 1 8 0";
     private static final String CHAT = "M4 5h16v11H8l-4 4z M7 9h10 M7 12h7";
     private static final String BELL = "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4";
+    private static final String REFRESH = "M20 4v5h-5 M20 9a8 8 0 1 0 .1 6";
     private static final String USER = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0";
 
     public IconGlyph(String name, String color) {
@@ -33,6 +34,7 @@ public final class IconGlyph extends Group {
             case "chat" -> CHAT;
             case "bell" -> BELL;
             case "user" -> USER;
+            case "refresh" -> REFRESH;
             default -> throw new IllegalArgumentException("Unknown icon: " + name);
         });
         path.setFill(Color.TRANSPARENT);

@@ -26,6 +26,8 @@ import javafx.scene.control.Button;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Labeled;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
@@ -64,10 +66,19 @@ class M4ProductionP1StageFxTest {
 
             await(() -> visibleButton(requester.stage(), "Buat titipan") != null, 15, requester.stage());
             capture(requester.stage(), captures.resolve("post-qa-dashboard-wide.png"));
-            clickById(requester.stage(), "#profileNav");
-            await(() -> present(requester.stage(), "#profileUniversity"), 10, requester.stage());
-            await(() -> !present(requester.stage(), "#loadingIndicator")
-                    && textFieldEquals(requester.stage(), "#profileDisplayName", "Mira Peminta"), 20, requester.stage());
+            fx(() -> {
+                MenuButton account = (MenuButton) lookup(requester.stage(), "#accountMenu");
+                account.show();
+                assertTrue(account.isShowing(), "account menu opens");
+                account.hide();
+                account.getItems().getFirst().fire();
+                return null;
+            });
+            await(() -> enabledButton(requester.stage(), "Ubah profil") != null
+                    && !present(requester.stage(), "#loadingIndicator"), 20, requester.stage());
+            assertFalse(present(requester.stage(), "#profileEditor"), "profile opens in read mode");
+            clickById(requester.stage(), "#editProfileButton");
+            await(() -> textFieldEquals(requester.stage(), "#profileDisplayName", "Mira Peminta"), 10, requester.stage());
             setText(requester.stage(), "#profileUniversity", "Universitas Kampus Utara");
             setText(requester.stage(), "#profileFaculty", "Fakultas Rekayasa");
             setText(requester.stage(), "#profileDepartment", "Informatika");
@@ -89,6 +100,9 @@ class M4ProductionP1StageFxTest {
                     && textFieldEquals(requester.stage(), "#profileEntryYear", Integer.toString(LocalDate.now().getYear() - 2))
                     && areaEquals(requester.stage(), "#profileBio", "Senang membantu teman di sekitar kampus."),
                     10, requester.stage());
+            assertFalse(present(requester.stage(), "#profileEditor"), "successful save returns to read mode");
+            await(() -> visibleText(requester.stage(), "Universitas Kampus Utara")
+                    && visibleText(requester.stage(), "Senang membantu teman di sekitar kampus."), 10, requester.stage());
             capture(requester.stage(), captures.resolve("post-qa-profile-wide.png"));
             clickById(requester.stage(), "#homeNav");
             await(() -> visibleButton(requester.stage(), "Buat titipan") != null, 10, requester.stage());
@@ -104,6 +118,14 @@ class M4ProductionP1StageFxTest {
             await(() -> visibleText(requester.stage(), "Bekal Kampus " + unique), 20, requester.stage());
             clickById(requester.stage(), "#myOrdersNav");
             await(() -> visibleButton(requester.stage(), "Detail") != null, 15, requester.stage());
+            fx(() -> {
+                ToggleButton requested = lookupAll(requester.stage().getScene().getRoot(), ".role-tab").stream()
+                        .filter(ToggleButton.class::isInstance).map(ToggleButton.class::cast)
+                        .filter(tab -> "Saya minta".equals(tab.getText())).findFirst().orElseThrow();
+                requested.fire();
+                return null;
+            });
+            await(() -> enabledButton(requester.stage(), "Detail") != null, 10, requester.stage());
             capture(requester.stage(), captures.resolve("post-qa-my-orders-wide.png"));
             resize(requester, 810, 900);
             capture(requester.stage(), captures.resolve("post-qa-my-orders-compact.png"));
@@ -138,7 +160,12 @@ class M4ProductionP1StageFxTest {
             await(() -> accessibleButton(runner.stage(), "Bekal Kampus " + unique) != null, 15, runner.stage());
             clickAccessible(runner.stage(), "Bekal Kampus " + unique);
             await(() -> visibleText(runner.stage(), "Titip beli roti dan air mineral, ya."), 15, runner.stage());
+            assertComposerInViewport(requester.stage());
             capture(requester.stage(), captures.resolve("m4-chat-requester-wide.png"));
+            resize(requester, 810, 700);
+            assertComposerInViewport(requester.stage());
+            capture(requester.stage(), captures.resolve("v06-chat-compact.png"));
+            resize(requester, 1440, 900);
             setArea(runner.stage(), "#messageComposer", "Siap, saya proses sekarang.");
             clickText(runner.stage(), "Kirim pesan");
             await(() -> visibleText(requester.stage(), "Siap, saya proses sekarang."), 15, requester.stage());
@@ -202,6 +229,26 @@ class M4ProductionP1StageFxTest {
             clickById(observer.stage(), "#notificationsNav");
             await(() -> visibleText(observer.stage(), "Belum ada notifikasi"), 15, observer.stage());
             capture(observer.stage(), captures.resolve("m4-observer-notifications-compact.png"));
+            clickById(requester.stage(), "#homeNav");
+            for (String title : List.of("Roti bakar dari kantin", "Alat tulis untuk studio", "Teh dingin dan camilan")) {
+                await(() -> enabledButton(requester.stage(), "Buat titipan") != null, 10, requester.stage());
+                clickText(requester.stage(), "Buat titipan");
+                await(() -> present(requester.stage(), "#title"), 10, requester.stage());
+                fillOrder(requester.stage(), unique);
+                setText(requester.stage(), "#title", title);
+                clickText(requester.stage(), "Publikasikan titipan");
+                await(() -> visibleText(requester.stage(), title), 15, requester.stage());
+                clickById(requester.stage(), "#homeNav");
+                await(() -> enabledButton(requester.stage(), "Buat titipan") != null, 10, requester.stage());
+            }
+            await(() -> labelEquals(requester.stage(), "#dashboard-available-count", "3"), 15, requester.stage());
+            capture(requester.stage(), captures.resolve("v06-home-populated.png"));
+            clickById(requester.stage(), "#exploreNav");
+            await(() -> visibleText(requester.stage(), "Roti bakar dari kantin")
+                    && visibleText(requester.stage(), "Teh dingin dan camilan"), 15, requester.stage());
+            capture(requester.stage(), captures.resolve("v06-explore-wide.png"));
+            resize(requester, 810, 760);
+            capture(requester.stage(), captures.resolve("v06-explore-compact.png"));
             System.out.println("M4 production JavaFX stages: 3 authenticated users; real TCP/SQLite chat, budget decision, receipt integrity/save, notifications.");
             System.out.println("M4 production screenshots: " + captures);
         } finally {
@@ -332,6 +379,16 @@ class M4ProductionP1StageFxTest {
     private static void setText(Stage stage, String selector, String text) throws Exception { fx(() -> { ((TextField) lookup(stage, selector)).setText(text); return null; }); }
     private static void setArea(Stage stage, String selector, String text) throws Exception { fx(() -> { ((TextArea) lookup(stage, selector)).setText(text); return null; }); }
     private static void setPassword(Stage stage, String selector, String text) throws Exception { fx(() -> { ((PasswordField) lookup(stage, selector)).setText(text); return null; }); }
+    private static void assertComposerInViewport(Stage stage) throws Exception {
+        await(() -> fx(() -> {
+            Node composer = lookup(stage, "#messageComposer");
+            Node viewport = lookup(stage, "#accountScroll > .viewport");
+            if (composer == null || viewport == null) return false;
+            double bottom = composer.localToScene(composer.getBoundsInLocal()).getMaxY();
+            return bottom <= viewport.localToScene(viewport.getBoundsInLocal()).getMaxY();
+        }), 5, stage);
+    }
+
     private static void resize(StageSession session, double width, double height) throws Exception {
         fx(() -> {
             session.stage().setWidth(width);
@@ -339,7 +396,9 @@ class M4ProductionP1StageFxTest {
             return null;
         });
         await(() -> fx(() -> session.stage().getScene().getWidth() > width - 60
-                && session.stage().getScene().getWidth() < width + 10), 4, session.stage());
+                && session.stage().getScene().getWidth() < width + 10
+                && session.stage().getScene().getHeight() > height - 65
+                && session.stage().getScene().getHeight() < height + 10), 4, session.stage());
         fx(() -> {
             session.stage().getScene().getRoot().applyCss();
             session.stage().getScene().getRoot().layout();
