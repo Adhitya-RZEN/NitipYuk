@@ -5,6 +5,8 @@ import id.nitipyuk.client.auth.AuthenticationService;
 import id.nitipyuk.client.auth.AuthenticationService.Connection;
 import id.nitipyuk.client.auth.ServerEndpoint;
 import id.nitipyuk.client.auth.SessionEpoch;
+import id.nitipyuk.client.discovery.ServerCandidate;
+import id.nitipyuk.client.discovery.UdpDiscoveryClient;
 import id.nitipyuk.client.network.TcpClientConfig;
 import id.nitipyuk.client.ui.IconGlyph;
 import id.nitipyuk.client.ui.brand.BrandSvgView;
@@ -15,8 +17,11 @@ import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import javafx.application.Platform;
@@ -57,13 +62,14 @@ public final class AuthenticationController implements AutoCloseable {
     @FXML private StackPane guestBrand, sidebarBrand;
     @FXML private ScrollPane guestScroll;
     @FXML private VBox guestCard, connectPane, loginPane, registerPane, guestMessageSlot;
+    @FXML private VBox discoveryCandidates;
     @FXML private BorderPane accountShell;
     @FXML private VBox sidebar, accountContent, homePane, profilePane, accountMessageSlot;
     @FXML private TextField serverAddress, serverPort, loginUsername, registerDisplayName, registerUsername;
     @FXML private PasswordField loginPassword, registerPassword;
     @FXML private TextField profileDisplayName;
     @FXML private Button connectButton, loginButton, registerButton, changeServerButton;
-    @FXML private Button homeNav, exploreNav, myOrdersNav, profileNav, logoutButton, saveProfileButton, refreshProfileButton;
+    @FXML private Button homeNav, exploreNav, myOrdersNav, messagesNav, notificationsNav, profileNav, logoutButton, saveProfileButton, refreshProfileButton;
     @FXML private Label accountPageTitle, profileUsername, flowMessage, connectionStatus, activityText;
     @FXML private Region statusDot;
     @FXML private ProgressIndicator loadingIndicator;
@@ -76,6 +82,9 @@ public final class AuthenticationController implements AutoCloseable {
     private Page page = Page.CONNECT;
     private Work pending;
     private boolean closed;
+    private final ExecutorService discoveryWorker = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "nitipyuk-udp-discovery"); thread.setDaemon(true); return thread;
+    });
     private Runnable screenChanged = () -> { };
 
     public AuthenticationController() {
@@ -100,6 +109,8 @@ public final class AuthenticationController implements AutoCloseable {
         navigationIcon(homeNav, "Beranda", "home");
         navigationIcon(exploreNav, "Jelajahi", "search");
         navigationIcon(myOrdersNav, "Pesanan Saya", "orders");
+        navigationIcon(messagesNav, "Pesan", "orders");
+        navigationIcon(notificationsNav, "Notifikasi", "pin");
         navigationIcon(profileNav, "Profil", "settings");
         navigationIcon(logoutButton, "Keluar", "arrow-right");
         accountShell.widthProperty().addListener((source, old, width) ->
@@ -112,6 +123,8 @@ public final class AuthenticationController implements AutoCloseable {
         homeNav.disableProperty().bind(loadingIndicator.visibleProperty());
         exploreNav.disableProperty().bind(loadingIndicator.visibleProperty());
         myOrdersNav.disableProperty().bind(loadingIndicator.visibleProperty());
+        messagesNav.disableProperty().bind(loadingIndicator.visibleProperty());
+        notificationsNav.disableProperty().bind(loadingIndicator.visibleProperty());
         profileNav.disableProperty().bind(loadingIndicator.visibleProperty());
 
         for (TextField field : List.of(serverAddress, serverPort, loginUsername, loginPassword, registerDisplayName,
@@ -177,6 +190,42 @@ public final class AuthenticationController implements AutoCloseable {
             }));
             show(Page.LOGIN);
             focus(loginUsername);
+        });
+    }
+
+    @FXML
+    private void discoverServers() {
+        if (pending != null || page != Page.CONNECT) return;
+        long submitted = start(Work.DISCOVERY);
+        discoveryCandidates.getChildren().setAll(new Label("Mencari server di jaringan privat…"));
+        complete(submitted, CompletableFuture.supplyAsync(() -> {
+            try { return UdpDiscoveryClient.discover(Duration.ofSeconds(2)); }
+            catch (IOException failure) { throw new CompletionException(failure); }
+        }, discoveryWorker), (candidates, failure) -> {
+            finish();
+            discoveryCandidates.getChildren().clear();
+            if (failure != null) {
+                discoveryCandidates.getChildren().add(new Label("Pencarian belum berhasil. Masukkan alamat IP dan port secara manual."));
+                message("Pencarian server gagal. Alamat manual tetap tersedia.", true);
+                return;
+            }
+            if (candidates.isEmpty()) {
+                discoveryCandidates.getChildren().add(new Label("Server tidak ditemukan. Masukkan alamat IP dan port secara manual."));
+                return;
+            }
+            discoveryCandidates.getChildren().add(new Label("Pilih alamat untuk mengisi kolom manual. Pastikan servernya benar sebelum menghubungkan."));
+            for (ServerCandidate candidate : candidates) {
+                Button option = new Button(candidate.endpointLabel());
+                option.setAccessibleText("Gunakan alamat server yang ditemukan " + candidate.endpointLabel());
+                option.getStyleClass().add("button-outline"); option.setMaxWidth(Double.MAX_VALUE);
+                option.setOnAction(event -> {
+                    serverAddress.setText(candidate.address().getHostAddress());
+                    serverPort.setText(Integer.toString(candidate.tcpPort()));
+                    message("Alamat diisi. Tekan Hubungkan untuk memeriksa server melalui TCP.", false);
+                    focus(connectButton);
+                });
+                discoveryCandidates.getChildren().add(option);
+            }
         });
     }
 
@@ -320,6 +369,18 @@ public final class AuthenticationController implements AutoCloseable {
                 show(Page.HOME);
             }
             focus(myOrdersNav);
+        }
+    }
+
+    @FXML private void openMessages() { openMarketplaceSection(marketplace::showMessages, messagesNav); }
+    @FXML private void openNotifications() { openMarketplaceSection(marketplace::showNotifications, notificationsNav); }
+
+    private void openMarketplaceSection(Runnable action, Button nav) {
+        if (profile != null && pending == null) {
+            epoch.advance(); clearMessage();
+            if (page != Page.HOME) show(Page.HOME);
+            action.run();
+            focus(nav);
         }
     }
 
@@ -588,7 +649,7 @@ public final class AuthenticationController implements AutoCloseable {
         }
         manage(wordmark, !compact);
         manage(icon, compact);
-        for (Button nav : List.of(homeNav, exploreNav, myOrdersNav, profileNav, logoutButton)) {
+        for (Button nav : List.of(homeNav, exploreNav, myOrdersNav, messagesNav, notificationsNav, profileNav, logoutButton)) {
             nav.setText(compact ? "" : nav.getAccessibleText());
             nav.setContentDisplay(compact ? ContentDisplay.GRAPHIC_ONLY : ContentDisplay.LEFT);
             nav.setAlignment(compact ? Pos.CENTER : Pos.CENTER_LEFT);
@@ -638,6 +699,7 @@ public final class AuthenticationController implements AutoCloseable {
         if (marketplace != null) {
             marketplace.close();
         }
+        discoveryWorker.shutdownNow();
         service.close();
     }
 
@@ -653,6 +715,8 @@ public final class AuthenticationController implements AutoCloseable {
         select(homeNav, presentation.selectedSection() == MarketplaceController.Section.DASHBOARD);
         select(exploreNav, presentation.selectedSection() == MarketplaceController.Section.EXPLORE);
         select(myOrdersNav, presentation.selectedSection() == MarketplaceController.Section.MY_ORDERS);
+        select(messagesNav, presentation.selectedSection() == MarketplaceController.Section.MESSAGES);
+        select(notificationsNav, presentation.selectedSection() == MarketplaceController.Section.NOTIFICATIONS);
         select(profileNav, false);
         screenChanged.run();
     }
@@ -661,6 +725,7 @@ public final class AuthenticationController implements AutoCloseable {
 
     private enum Work {
         CONNECT("Mencoba terhubung ke server…"),
+        DISCOVERY("Mencari server di jaringan privat…"),
         REGISTER("Mendaftarkan akun…"),
         LOGIN("Memeriksa username dan password…"),
         SYNC("Memuat profil…"),

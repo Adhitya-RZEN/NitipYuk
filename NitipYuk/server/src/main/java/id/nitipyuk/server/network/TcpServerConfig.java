@@ -48,7 +48,7 @@ public record TcpServerConfig(
     public static TcpServerConfig defaults() {
         try {
             return new TcpServerConfig(InetAddress.getByName("127.0.0.1"), 5050, ABSOLUTE_MAX_SESSIONS,
-                    Duration.ofSeconds(30), Duration.ofSeconds(5), Duration.ofSeconds(5), 64, 2L * 1024 * 1024);
+                    Duration.ofSeconds(30), Duration.ofSeconds(5), Duration.ofSeconds(5), 64, 8L * 1024 * 1024);
         } catch (UnknownHostException impossible) {
             throw new IllegalStateException("IPv4 loopback is unavailable", impossible);
         }

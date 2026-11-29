@@ -36,7 +36,7 @@ class SqliteDatabaseTest {
 
         SqliteDatabase reopened = new SqliteDatabase(path);
         UserAccountRepository reopenedAccounts = new UserAccountRepository(reopened, new WriteCoordinator(reopened));
-        assertEquals(2, reopened.currentSchemaVersion());
+        assertEquals(3, reopened.currentSchemaVersion());
         assertEquals(TEST_HASH.encoded(), reopenedAccounts.findPasswordHash("NITIP.YUK").orElseThrow().encoded());
         assertEquals("nitip.yuk", reopenedAccounts.findById(accountId).orElseThrow().normalizedUsername());
     }

@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 /** V1 TCP endpoint for the WP-05 order-management surface. */
 public final class OrderRequestHandler implements TcpRequestHandler {
@@ -43,10 +44,17 @@ public final class OrderRequestHandler implements TcpRequestHandler {
 
     private final OrderService orders;
     private final SessionRegistry sessions;
+    private final BiConsumer<UUID, JsonObject> committedMutation;
 
     public OrderRequestHandler(OrderService orders, SessionRegistry sessions) {
+        this(orders, sessions, (actorId, result) -> { });
+    }
+
+    public OrderRequestHandler(
+            OrderService orders, SessionRegistry sessions, BiConsumer<UUID, JsonObject> committedMutation) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.sessions = Objects.requireNonNull(sessions, "sessions");
+        this.committedMutation = Objects.requireNonNull(committedMutation, "committedMutation");
     }
 
     @Override
@@ -145,7 +153,7 @@ public final class OrderRequestHandler implements TcpRequestHandler {
         requireMutation(request);
         requireFields(payload, DRAFT_FIELDS);
         OrderService.Draft draft = draft(payload);
-        return response(orders.create(actorId, operationId(request), bytes(payload), draft));
+        return response(actorId, orders.create(actorId, operationId(request), bytes(payload), draft));
     }
 
     private JsonObject update(UUID actorId, ProtocolEnvelope request, JsonObject payload) throws Exception {
@@ -153,13 +161,14 @@ public final class OrderRequestHandler implements TcpRequestHandler {
         requireFields(payload, UPDATE_FIELDS);
         UUID orderId = uuid(payload, "orderId");
         long version = version(payload, "expectedVersion");
-        return response(orders.update(actorId, operationId(request), bytes(payload), orderId, version, draft(payload)));
+        return response(actorId,
+                orders.update(actorId, operationId(request), bytes(payload), orderId, version, draft(payload)));
     }
 
     private JsonObject accept(UUID actorId, ProtocolEnvelope request, JsonObject payload) throws Exception {
         requireMutation(request);
         requireFields(payload, Set.of("orderId", "expectedVersion"));
-        return response(orders.accept(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
+        return response(actorId, orders.accept(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
                 version(payload, "expectedVersion")));
     }
 
@@ -176,7 +185,7 @@ public final class OrderRequestHandler implements TcpRequestHandler {
             }
             purchaseFailed = Boolean.TRUE;
         }
-        return response(orders.cancel(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
+        return response(actorId, orders.cancel(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
                 version(payload, "expectedVersion"), reason, purchaseFailed));
     }
 
@@ -191,20 +200,28 @@ public final class OrderRequestHandler implements TcpRequestHandler {
         OrderStatus target = OrderStatus.valueOf(targetText);
         Long actualCostMinor = payload.has("actualCostMinor")
                 ? integer(payload, "actualCostMinor") : null;
-        return response(orders.transition(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
+        return response(actorId, orders.transition(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
                 version(payload, "expectedVersion"), target, actualCostMinor));
     }
 
     private JsonObject confirm(UUID actorId, ProtocolEnvelope request, JsonObject payload) throws Exception {
         requireMutation(request);
         requireFields(payload, Set.of("orderId", "expectedVersion"));
-        return response(orders.confirm(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
+        return response(actorId, orders.confirm(actorId, operationId(request), bytes(payload), uuid(payload, "orderId"),
                 version(payload, "expectedVersion")));
     }
 
-    private static JsonObject response(OrderService.MutationOutcome outcome) throws TcpRequestException {
+    private JsonObject response(UUID actorId, OrderService.MutationOutcome outcome) throws TcpRequestException {
         if (outcome.committed()) {
-            return outcome.result();
+            JsonObject result = outcome.result();
+            if (!outcome.replayed()) {
+                try {
+                    committedMutation.accept(actorId, result.deepCopy());
+                } catch (RuntimeException ignored) {
+                    // A committed operation is not rolled back by best-effort realtime delivery.
+                }
+            }
+            return result;
         }
         throw error(outcome.errorCode());
     }

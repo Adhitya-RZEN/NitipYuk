@@ -8,6 +8,7 @@ import id.nitipyuk.shared.auth.AuthActions;
 import id.nitipyuk.shared.auth.UserProfile;
 import id.nitipyuk.shared.protocol.ProtocolEnvelope;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
+import id.nitipyuk.shared.protocol.FrameType;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Set;
@@ -22,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.Consumer;
 
 /** Typed requests and socket lifecycle for one desktop window. All transport calls are queued off the UI thread. */
 public final class AuthenticationService implements AutoCloseable {
@@ -147,6 +149,43 @@ public final class AuthenticationService implements AutoCloseable {
                     .thenApply(AuthenticationService::checkedPayload);
         }
 
+        /** Uploads one caller-retained binary operation without moving socket I/O onto the UI thread. */
+        public CompletableFuture<JsonObject> requestBinaryUpload(
+                String action, String operationId, JsonObject payload, byte[] content) {
+            Objects.requireNonNull(action, "action");
+            Objects.requireNonNull(operationId, "operationId");
+            Objects.requireNonNull(payload, "payload");
+            Objects.requireNonNull(content, "content");
+            byte[] copy = content.clone();
+            return submit(() -> transport.requestBinary(action, operationId, payload.deepCopy(), copy))
+                    .thenCompose(response -> response)
+                    .thenApply(AuthenticationService::checkedPayload);
+        }
+
+        /** Downloads an authorized binary response after validating its ordinary protocol envelope. */
+        public CompletableFuture<BinaryDownload> requestBinaryDownload(String action, JsonObject payload) {
+            Objects.requireNonNull(action, "action");
+            Objects.requireNonNull(payload, "payload");
+            return submit(() -> transport.requestResponseFrame(action, payload.deepCopy()))
+                    .thenCompose(response -> response)
+                    .thenApply(response -> {
+                        ProtocolEnvelope envelope = response.envelope();
+                        if (!Boolean.TRUE.equals(envelope.success())) {
+                            throw new Rejected(envelope.error().code());
+                        }
+                        byte[] content = response.binaryContent();
+                        if (response.frameType() != FrameType.BINARY || content == null) {
+                            throw invalidReply();
+                        }
+                        return new BinaryDownload(envelope, content);
+                    });
+        }
+
+        /** Installs the bounded transport event callback; the callback runs off the JavaFX thread. */
+        public void setEventHandler(Consumer<ProtocolEnvelope> handler) {
+            transport.setEventHandler(Objects.requireNonNull(handler, "handler"));
+        }
+
         public CompletableFuture<Void> termination() {
             return transport.termination().copy();
         }
@@ -178,6 +217,18 @@ public final class AuthenticationService implements AutoCloseable {
 
         public ProtocolErrorCode code() {
             return code;
+        }
+    }
+
+    public record BinaryDownload(ProtocolEnvelope envelope, byte[] bytes) {
+        public BinaryDownload {
+            Objects.requireNonNull(envelope, "envelope");
+            bytes = Objects.requireNonNull(bytes, "bytes").clone();
+        }
+
+        @Override
+        public byte[] bytes() {
+            return bytes.clone();
         }
     }
 

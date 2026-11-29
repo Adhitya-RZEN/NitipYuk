@@ -404,6 +404,9 @@ public final class OrderService {
             if (updated != 1) {
                 return rejected(ProtocolErrorCode.VERSION_CONFLICT);
             }
+            if (target == OrderStatus.DELIVERING || target == OrderStatus.DELIVERED) {
+                clearPendingBudgetRequest(connection, orderId, resultingVersion, timestamp);
+            }
             insertHistory(connection, orderId, actorId, current.status(), target,
                     transitionReason(current.status(), target), timestamp, resultingVersion);
             return committed(orderResult(orderId, target, resultingVersion));
@@ -444,6 +447,7 @@ public final class OrderService {
                     return rejected(ProtocolErrorCode.VERSION_CONFLICT);
                 }
             }
+            clearPendingBudgetRequest(connection, orderId, resultingVersion, timestamp);
             insertHistory(connection, orderId, actorId, OrderStatus.DELIVERED, OrderStatus.COMPLETED,
                     "REQUESTER_CONFIRMED_DELIVERY", timestamp, resultingVersion);
             return committed(orderResult(orderId, OrderStatus.COMPLETED, resultingVersion));
@@ -512,6 +516,7 @@ public final class OrderService {
                     return rejected(ProtocolErrorCode.VERSION_CONFLICT);
                 }
             }
+            clearPendingBudgetRequest(connection, orderId, resultingVersion, timestamp);
             insertHistory(connection, orderId, actorId, current.status(), OrderStatus.CANCELLED,
                     reason == null ? "" : reason, timestamp, resultingVersion);
             return committed(orderResult(orderId, OrderStatus.CANCELLED, resultingVersion));
@@ -593,6 +598,7 @@ public final class OrderService {
                     update.setLong(3, timestamp);
                 update.setLong(4, order.version());
                 if (update.executeUpdate() == 1) {
+                    clearPendingBudgetRequest(connection, order.id(), resultingVersion, timestamp);
                     insertHistory(connection, order.id(), null, OrderStatus.OPEN, OrderStatus.EXPIRED,
                             "Tenggat penerimaan telah berakhir.", timestamp, resultingVersion);
                     changed++;
@@ -622,11 +628,12 @@ public final class OrderService {
             if (result == null) {
                 throw new SQLException("Stored order operation has no result");
             }
-            return MutationOutcome.committed(result);
+            return MutationOutcome.committed(result, stored.replayed());
         }
         if ("REJECTED".equals(state)) {
             try {
-                return MutationOutcome.rejected(ProtocolErrorCode.valueOf(requiredString(envelope, "errorCode")));
+                return MutationOutcome.rejected(
+                        ProtocolErrorCode.valueOf(requiredString(envelope, "errorCode")), stored.replayed());
             } catch (IllegalArgumentException exception) {
                 throw new SQLException("Stored order operation has an invalid error code", exception);
             }
@@ -779,6 +786,34 @@ public final class OrderService {
         }
     }
 
+    /** Clears any still-pending proposal as part of the same order-state transaction and version. */
+    private static void clearPendingBudgetRequest(
+            Connection connection, UUID orderId, long resultingOrderVersion, long timestamp) throws SQLException {
+        int cleared;
+        try (PreparedStatement statement = connection.prepareStatement("""
+                UPDATE budget_requests SET state = 'CLEARED', decision_at_ms = ?, order_version = ?,
+                    version = version + 1
+                WHERE order_id = ? AND state = 'PENDING' AND version < ?
+                """)) {
+            statement.setLong(1, timestamp);
+            statement.setLong(2, resultingOrderVersion);
+            statement.setString(3, orderId.toString());
+            statement.setLong(4, Long.MAX_VALUE);
+            cleared = statement.executeUpdate();
+        }
+        if (cleared == 0) {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT 1 FROM budget_requests WHERE order_id = ? AND state = 'PENDING' LIMIT 1")) {
+                statement.setString(1, orderId.toString());
+                try (ResultSet row = statement.executeQuery()) {
+                    if (row.next()) {
+                        throw new SQLException("Pending budget request version is exhausted");
+                    }
+                }
+            }
+        }
+    }
+
     private static JsonObject orderResult(UUID orderId, OrderStatus status, long version) {
         JsonObject result = new JsonObject();
         result.addProperty("orderId", orderId.toString());
@@ -857,13 +892,14 @@ public final class OrderService {
             String title, String details, String purchaseLocation, String privateDeliveryAddress,
             String notes, long budgetMinor, long feeMinor, long deadlineMs) { }
 
-    public record MutationOutcome(boolean committed, JsonObject result, ProtocolErrorCode errorCode) {
-        static MutationOutcome committed(JsonObject result) {
-            return new MutationOutcome(true, result.deepCopy(), null);
+    public record MutationOutcome(
+            boolean committed, boolean replayed, JsonObject result, ProtocolErrorCode errorCode) {
+        static MutationOutcome committed(JsonObject result, boolean replayed) {
+            return new MutationOutcome(true, replayed, result.deepCopy(), null);
         }
 
-        static MutationOutcome rejected(ProtocolErrorCode code) {
-            return new MutationOutcome(false, null, Objects.requireNonNull(code, "code"));
+        static MutationOutcome rejected(ProtocolErrorCode code, boolean replayed) {
+            return new MutationOutcome(false, replayed, null, Objects.requireNonNull(code, "code"));
         }
 
         @Override

@@ -5,6 +5,7 @@ import id.nitipyuk.server.auth.AuthenticationRequestHandler;
 import id.nitipyuk.server.order.OrderRequestHandler;
 import id.nitipyuk.shared.auth.AuthActions;
 import id.nitipyuk.shared.order.OrderActions;
+import id.nitipyuk.shared.protocol.P1Actions;
 import id.nitipyuk.shared.protocol.ProtocolEnvelope;
 import java.util.HashSet;
 import java.util.Objects;
@@ -17,16 +18,24 @@ public final class ApplicationRequestHandler implements TcpRequestHandler {
     static {
         Set<String> actions = new HashSet<>(AuthActions.ALL);
         actions.addAll(OrderActions.ALL);
+        actions.addAll(P1Actions.ALL);
         ALL_ACTIONS = Set.copyOf(actions);
     }
 
     private final AuthenticationRequestHandler authentication;
     private final OrderRequestHandler orders;
+    private final P1RequestHandler p1;
 
     public ApplicationRequestHandler(
             AuthenticationRequestHandler authentication, OrderRequestHandler orders) {
+        this(authentication, orders, null);
+    }
+
+    public ApplicationRequestHandler(
+            AuthenticationRequestHandler authentication, OrderRequestHandler orders, P1RequestHandler p1) {
         this.authentication = Objects.requireNonNull(authentication, "authentication");
         this.orders = Objects.requireNonNull(orders, "orders");
+        this.p1 = p1;
     }
 
     @Override
@@ -37,7 +46,19 @@ public final class ApplicationRequestHandler implements TcpRequestHandler {
         if (OrderActions.ALL.contains(request.action())) {
             return orders.handle(sessionId, request);
         }
+        if (P1Actions.ALL.contains(request.action()) && p1 != null) {
+            return p1.handle(sessionId, request);
+        }
         throw new IllegalArgumentException("Action is not routed");
+    }
+
+    @Override
+    public TcpRequestResult handleFrame(String sessionId, ProtocolEnvelope request, byte[] binaryContent)
+            throws Exception {
+        if (P1Actions.ALL.contains(request.action()) && p1 != null) {
+            return p1.handleFrame(sessionId, request, binaryContent);
+        }
+        return TcpRequestHandler.super.handleFrame(sessionId, request, binaryContent);
     }
 
     @Override

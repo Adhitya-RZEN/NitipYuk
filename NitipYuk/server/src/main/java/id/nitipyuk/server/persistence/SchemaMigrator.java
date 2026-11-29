@@ -89,7 +89,46 @@ final class SchemaMigrator {
                                OR (prior.occurred_at_ms = history.occurred_at_ms AND prior.id <= history.id))
                     )
                     """,
-                    "CREATE UNIQUE INDEX status_history_order_version_idx ON order_status_history(order_id, resulting_version)")));
+                    "CREATE UNIQUE INDEX status_history_order_version_idx ON order_status_history(order_id, resulting_version)")),
+            new Migration(3, List.of(
+                    """
+                    CREATE TABLE messages (
+                        id TEXT PRIMARY KEY NOT NULL CHECK(length(id) = 36),
+                        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+                        sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+                        text TEXT NOT NULL CHECK(length(trim(text)) BETWEEN 1 AND 2000),
+                        created_at_ms INTEGER NOT NULL CHECK(created_at_ms >= 0)
+                    ) STRICT
+                    """,
+                    "CREATE INDEX messages_order_created_idx ON messages(order_id, created_at_ms, id)",
+                    """
+                    CREATE TABLE attachments (
+                        id TEXT PRIMARY KEY NOT NULL CHECK(length(id) = 36),
+                        order_id TEXT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE RESTRICT,
+                        uploader_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+                        content_type TEXT NOT NULL CHECK(content_type IN ('image/jpeg', 'image/png')),
+                        size_bytes INTEGER NOT NULL CHECK(size_bytes BETWEEN 1 AND 5242880),
+                        sha256 TEXT NOT NULL CHECK(length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+                        content BLOB NOT NULL CHECK(typeof(content) = 'blob' AND length(content) = size_bytes),
+                        created_at_ms INTEGER NOT NULL CHECK(created_at_ms >= 0)
+                    ) STRICT
+                    """,
+                    "CREATE INDEX attachments_uploader_idx ON attachments(uploader_id, created_at_ms)",
+                    """
+                    CREATE TABLE budget_requests (
+                        id TEXT PRIMARY KEY NOT NULL CHECK(length(id) = 36),
+                        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+                        proposer_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+                        proposed_budget_minor INTEGER NOT NULL CHECK(proposed_budget_minor > 0),
+                        state TEXT NOT NULL CHECK(state IN ('PENDING', 'APPROVED', 'REJECTED', 'CLEARED')),
+                        created_at_ms INTEGER NOT NULL CHECK(created_at_ms >= 0),
+                        decision_at_ms INTEGER CHECK(decision_at_ms IS NULL OR decision_at_ms >= created_at_ms),
+                        order_version INTEGER NOT NULL CHECK(order_version >= 1),
+                        version INTEGER NOT NULL CHECK(version >= 1)
+                    ) STRICT
+                    """,
+                    "CREATE UNIQUE INDEX budget_requests_one_pending_order_idx ON budget_requests(order_id) WHERE state = 'PENDING'",
+                    "CREATE INDEX budget_requests_order_created_idx ON budget_requests(order_id, created_at_ms, id)")));
 
     private SchemaMigrator() {
     }

@@ -1,6 +1,8 @@
 package id.nitipyuk.client.ui.marketplace;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonArray;
 import id.nitipyuk.client.auth.AuthenticationService;
 import id.nitipyuk.client.auth.ServerEndpoint;
 import id.nitipyuk.client.order.MutationReceipt;
@@ -17,7 +19,15 @@ import id.nitipyuk.shared.order.OrderListItem;
 import id.nitipyuk.shared.order.OrderStatus;
 import id.nitipyuk.shared.order.OrderSummary;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
+import id.nitipyuk.shared.protocol.ProtocolEnvelope;
+import id.nitipyuk.shared.protocol.P1Actions;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -28,6 +38,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
+import java.util.HexFormat;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -41,10 +53,14 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.DialogPane;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.Separator;
@@ -59,13 +75,27 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.stage.Window;
+import javafx.stage.FileChooser;
+import javafx.stage.FileChooser.ExtensionFilter;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /** Production order workspace. It sends only server-backed actions; preview fixtures are not imported. */
 public final class MarketplaceController implements AutoCloseable {
     private static final PseudoClass INVALID = PseudoClass.getPseudoClass("invalid");
     private static final PseudoClass ERROR = PseudoClass.getPseudoClass("error");
     private static final int PAGE_SIZE = 10;
+    private static final int MESSAGE_PAGE_SIZE = 4;
+    private static final int EVENT_MESSAGE = 1;
+    private static final int EVENT_ORDER = 1 << 1;
+    private static final int EVENT_MARKETPLACE = 1 << 2;
     private static final DateTimeFormatter LOCAL_DATE_TIME = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"));
     private static final NumberFormat RUPIAH = NumberFormat.getIntegerInstance(Locale.forLanguageTag("id-ID"));
     private static final String VERSION_CONFLICT_NOTICE = "Titipan berubah. Muat ulang sebelum melanjutkan.";
@@ -100,6 +130,7 @@ public final class MarketplaceController implements AutoCloseable {
     private int pageIndex;
     private long sessionGeneration;
     private long requestGeneration;
+    private long navigationGeneration;
     private boolean busy;
     private boolean operationRequestInFlight;
     private boolean canonicalRefreshRequired;
@@ -108,6 +139,27 @@ public final class MarketplaceController implements AutoCloseable {
     private boolean noticeIsError;
     private FormDraft draft;
     private Window ownerWindow;
+    private UUID selectedMessageOrderId;
+    private OrderListItem selectedMessageOrder;
+    private PendingMessage pendingMessage;
+    private PendingReceiptUpload pendingReceiptUpload;
+    private PendingBudgetMutation pendingBudgetMutation;
+    private int messagePageIndex;
+    private int messagePageCount = 1;
+    private JsonObject currentBudgetInfo;
+    private UUID budgetLoadingOrderId;
+    private long budgetRequestGeneration;
+    private boolean budgetLoadFailed;
+    private final CoalescedUiEvents serverEvents = new CoalescedUiEvents(Platform::runLater,
+            this::handleServerEventEffects);
+    private ReceiptFileChooser receiptFileChooser = (chooser, owner, save) ->
+            save ? chooser.showSaveDialog(owner) : chooser.showOpenDialog(owner);
+    private final ThreadPoolExecutor fileWorker = new ThreadPoolExecutor(1, 2, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(4), task -> {
+                Thread thread = new Thread(task, "nitipyuk-m4-file-worker");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
 
     public MarketplaceController(Consumer<Presentation> presentationChanged) {
         this.presentationChanged = Objects.requireNonNull(presentationChanged, "presentationChanged");
@@ -126,11 +178,24 @@ public final class MarketplaceController implements AutoCloseable {
 
     public void setSession(AuthenticationService.Connection connection, UserProfile profile, ServerEndpoint endpoint) {
         sessionGeneration++;
+        resetServerEventQueue(sessionGeneration);
         requestGeneration++;
         this.connection = Objects.requireNonNull(connection, "connection");
         this.profile = Objects.requireNonNull(profile, "profile");
         this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
         orders = new OrderClientService(connection, profile.id(), endpoint);
+        if (pendingMessage != null && (!pendingMessage.actorId().equals(profile.id())
+                || !pendingMessage.endpoint().equals(endpoint))) {
+            pendingMessage = null;
+        }
+        if (pendingReceiptUpload != null && (!pendingReceiptUpload.actorId().equals(profile.id())
+                || !pendingReceiptUpload.endpoint().equals(endpoint))) {
+            pendingReceiptUpload = null;
+        }
+        if (pendingBudgetMutation != null && (!pendingBudgetMutation.actorId().equals(profile.id())
+                || !pendingBudgetMutation.endpoint().equals(endpoint))) pendingBudgetMutation = null;
+        long activeSession = sessionGeneration;
+        connection.setEventHandler(event -> enqueueServerEvent(event, activeSession));
         if (draft != null && (!draft.actorId.equals(profile.id()) || !draft.serverEndpoint.equals(endpoint))) {
             draft = null;
         }
@@ -152,6 +217,7 @@ public final class MarketplaceController implements AutoCloseable {
 
     public void clearSession() {
         sessionGeneration++;
+        resetServerEventQueue(sessionGeneration);
         requestGeneration++;
         connection = null;
         profile = null;
@@ -184,6 +250,15 @@ public final class MarketplaceController implements AutoCloseable {
         showScreen(Screen.MY_ORDERS);
     }
 
+    public void showMessages() {
+        selectedMessageOrderId = null;
+        showScreen(Screen.MESSAGES);
+    }
+
+    public void showNotifications() {
+        showScreen(Screen.NOTIFICATIONS);
+    }
+
     public String captureState() {
         return switch (currentScreen) {
             case DASHBOARD -> "dashboard";
@@ -193,6 +268,8 @@ public final class MarketplaceController implements AutoCloseable {
             case DETAIL -> "order-detail";
             case MY_ORDERS -> "my-orders";
             case HISTORY -> "order-history";
+            case MESSAGES -> "messages";
+            case NOTIFICATIONS -> "notifications";
         };
     }
 
@@ -206,6 +283,8 @@ public final class MarketplaceController implements AutoCloseable {
             case EXPLORE -> Section.EXPLORE;
             case CREATE, EDIT, DETAIL, HISTORY -> navigationSection;
             case MY_ORDERS -> Section.MY_ORDERS;
+            case MESSAGES -> Section.MESSAGES;
+            case NOTIFICATIONS -> Section.NOTIFICATIONS;
         };
     }
 
@@ -257,6 +336,7 @@ public final class MarketplaceController implements AutoCloseable {
         } else if (screen == Screen.MY_ORDERS) {
             navigationSection = Section.MY_ORDERS;
         }
+        navigationGeneration++;
         requestGeneration++;
         notice = null;
         setActivity(null);
@@ -271,6 +351,8 @@ public final class MarketplaceController implements AutoCloseable {
             case DETAIL -> renderDetail();
             case MY_ORDERS -> renderMyOrders();
             case HISTORY -> renderHistory();
+            case MESSAGES -> renderMessages();
+            case NOTIFICATIONS -> renderNotifications();
         }
     }
 
@@ -503,6 +585,8 @@ public final class MarketplaceController implements AutoCloseable {
         VBox information = detailInformation(order);
         VBox summary = new VBox(14);
         summary.getChildren().add(detailCostSummary(order));
+        summary.getChildren().add(budgetPanel(order));
+        summary.getChildren().add(receiptPanel(order));
         Node actions = detailActions(order);
         if (actions != null) {
             summary.getChildren().add(actions);
@@ -613,6 +697,9 @@ public final class MarketplaceController implements AutoCloseable {
             }
             if (isParticipant(order)) {
                 actions.getChildren().add(contextual(outlineButton("Lihat riwayat", () -> openHistory(order)), order));
+                if (order.runnerId() != null) {
+                    actions.getChildren().add(contextual(outlineButton("Buka percakapan", () -> openConversation(order)), order));
+                }
             }
         }
         if (actions.getChildren().isEmpty()) {
@@ -621,6 +708,487 @@ public final class MarketplaceController implements AutoCloseable {
         VBox panel = detailPanel("Tindakan");
         panel.getChildren().add(actions);
         return panel;
+    }
+
+    private void openConversation(OrderSummary order) {
+        selectedMessageOrder = messageOrderItem(order);
+        selectedMessageOrderId = order.id();
+        showScreen(Screen.MESSAGES);
+    }
+
+    private Node receiptPanel(OrderSummary order) {
+        if (!isParticipant(order) || order.runnerId() == null) return new Region();
+        VBox panel = detailPanel("Bukti belanja");
+        Label explanation = new Label("Bukti belanja tersedia bagi pemesan dan runner.");
+        explanation.setWrapText(true);
+        panel.getChildren().add(explanation);
+        PendingReceiptUpload pending = currentPendingReceiptUpload();
+        boolean sameOrderPending = pending != null && pending.orderId().equals(order.id());
+        if (isAssignedRunner(order) && !hasPendingReceiptUpload() && (order.status() == OrderStatus.PURCHASING
+                || order.status() == OrderStatus.DELIVERING)) {
+            Button upload = outlineButton("Unggah bukti belanja", () -> chooseReceipt(order));
+            upload.setAccessibleText("Pilih bukti belanja untuk " + order.title());
+            panel.getChildren().add(upload);
+        }
+        Button download = outlineButton("Lihat / unduh bukti", () -> downloadReceipt(order));
+        download.setAccessibleText("Lihat bukti belanja titipan " + order.title());
+        panel.getChildren().add(download);
+        if (sameOrderPending) {
+            Label pendingNotice = new Label("Hasil unggah belum dapat dipastikan. Ulangi berkas yang sama untuk memastikan tidak ada duplikat.");
+            pendingNotice.setWrapText(true);
+            panel.getChildren().addAll(pendingNotice, outlineButton("Ulangi unggah tersimpan", () -> retryReceiptUpload(order)));
+        } else if (pending != null) {
+            Label pendingLabel = new Label("Selesaikan unggah bukti yang tertunda sebelum memilih berkas lain.");
+            pendingLabel.setWrapText(true);
+            panel.getChildren().addAll(pendingLabel, outlineButton("Buka titipan tertunda", () ->
+                    openDetail(pending.orderId(), Screen.MY_ORDERS)));
+        }
+        return panel;
+    }
+
+    private Node budgetPanel(OrderSummary order) {
+        if (!isParticipant(order) || order.runnerId() == null) return new Region();
+        VBox panel = detailPanel("Perubahan anggaran");
+        Label explanation = new Label("Anggaran yang diajukan aktif setelah disetujui pemesan.");
+        explanation.setWrapText(true);
+        panel.getChildren().add(explanation);
+        if (currentBudgetInfo != null && order.id().toString().equals(safeString(currentBudgetInfo, "orderId", ""))) {
+            JsonObject request = currentBudgetInfo.has("request") && currentBudgetInfo.get("request").isJsonObject()
+                    ? currentBudgetInfo.getAsJsonObject("request") : null;
+            if (request == null) {
+                panel.getChildren().add(new Label("Belum ada pengajuan perubahan anggaran."));
+            } else {
+                String state = safeString(request, "state", "UNKNOWN");
+                long amount = safeLong(request, "proposedBudgetMinor", -1);
+                Label status = new Label("Pengajuan " + state.toLowerCase(Locale.ROOT) + (amount >= 0 ? " · " + money(amount) : ""));
+                status.setWrapText(true);
+                panel.getChildren().add(status);
+                String proposer = safeString(request, "proposerDisplayName", "Peserta titipan");
+                panel.getChildren().add(new Label("Diajukan oleh " + proposer));
+                if ("PENDING".equals(state) && isRequester(order)) {
+                    panel.getChildren().add(new HBox(8,
+                            primaryButton("Setujui", () -> decideBudget(order, request, "APPROVE")),
+                            outlineButton("Tolak", () -> decideBudget(order, request, "REJECT"))));
+                }
+            }
+        } else if (order.id().equals(budgetLoadingOrderId)) {
+            panel.getChildren().add(new Label("Memuat status pengajuan…"));
+        } else if (budgetLoadFailed) {
+            panel.getChildren().addAll(new Label("Status pengajuan belum dapat dimuat."),
+                    outlineButton("Coba muat ulang", () -> loadBudget(order)));
+        } else {
+            panel.getChildren().add(new Label("Memuat status pengajuan…"));
+            loadBudget(order);
+        }
+        PendingBudgetMutation pending = currentPendingBudgetMutation();
+        boolean sameOrderPending = pending != null && pending.orderId().equals(order.id());
+        if (isAssignedRunner(order) && pending == null && order.actualCostMinor() == null
+                && (order.status() == OrderStatus.ACCEPTED || order.status() == OrderStatus.PURCHASING)) {
+            panel.getChildren().add(outlineButton("Ajukan perubahan anggaran", () -> proposeBudget(order)));
+        }
+        if (sameOrderPending) {
+            Label pendingNotice = new Label("Hasil pengajuan belum dapat dipastikan. Ulangi tindakan tersimpan dengan data yang sama.");
+            pendingNotice.setWrapText(true);
+            panel.getChildren().addAll(pendingNotice, outlineButton("Ulangi pengajuan tersimpan", () -> retryBudgetMutation(order)));
+        } else if (pending != null) {
+            Label pendingLabel = new Label("Selesaikan tindakan anggaran yang tertunda sebelum membuat perubahan lain.");
+            pendingLabel.setWrapText(true);
+            panel.getChildren().addAll(pendingLabel, outlineButton("Buka titipan tertunda", () ->
+                    openDetail(pending.orderId(), Screen.MY_ORDERS)));
+        }
+        return panel;
+    }
+
+    private PendingBudgetMutation currentPendingBudgetMutation() {
+        return pendingBudgetMutation != null && profile != null && endpoint != null
+                && pendingBudgetMutation.actorId().equals(profile.id())
+                && pendingBudgetMutation.endpoint().equals(endpoint) ? pendingBudgetMutation : null;
+    }
+
+    private boolean canStartBudgetMutation(OrderSummary order) {
+        if (!mutationContextStillCurrent(order, sessionGeneration) || busy) return false;
+        if (currentPendingBudgetMutation() != null) {
+            showNotice("Selesaikan tindakan anggaran yang tertunda sebelum membuat perubahan lain.", true);
+            return false;
+        }
+        return true;
+    }
+
+    private PendingReceiptUpload currentPendingReceiptUpload() {
+        return pendingReceiptUpload != null && profile != null && endpoint != null
+                && pendingReceiptUpload.actorId().equals(profile.id())
+                && pendingReceiptUpload.endpoint().equals(endpoint) ? pendingReceiptUpload : null;
+    }
+
+    private boolean hasPendingReceiptUpload() {
+        return currentPendingReceiptUpload() != null;
+    }
+
+    private boolean isVisibleOrderDetail(UUID orderId, long expectedSession, long expectedNavigation) {
+        return expectedSession == sessionGeneration && expectedNavigation == navigationGeneration
+                && profile != null && connection != null && currentScreen == Screen.DETAIL
+                && selectedOrder != null && orderId.equals(selectedOrder.id());
+    }
+
+    private boolean isVisibleMessageContext(UUID orderId, long expectedSession, long expectedNavigation) {
+        return expectedSession == sessionGeneration && expectedNavigation == navigationGeneration
+                && profile != null && connection != null && currentScreen == Screen.MESSAGES
+                && orderId.equals(selectedMessageOrderId);
+    }
+
+    private void loadBudget(OrderSummary order) {
+        if (connection == null || order.id().equals(budgetLoadingOrderId)) return;
+        long session = sessionGeneration;
+        long request = ++budgetRequestGeneration;
+        budgetLoadingOrderId = order.id(); budgetLoadFailed = false;
+        JsonObject payload = new JsonObject(); payload.addProperty("orderId", order.id().toString());
+        connection.requestJson(P1Actions.BUDGET_GET, payload).whenComplete((result, failure) -> Platform.runLater(() -> {
+            if (request != budgetRequestGeneration) return;
+            if (order.id().equals(budgetLoadingOrderId)) budgetLoadingOrderId = null;
+            if (session != sessionGeneration || currentScreen != Screen.DETAIL || selectedOrder == null
+                    || !order.id().equals(selectedOrder.id())) return;
+            if (failure != null) {
+                currentBudgetInfo = null;
+                budgetLoadFailed = true;
+                showNotice("Status pengajuan anggaran belum dapat dimuat.", true);
+            } else currentBudgetInfo = result;
+            renderDetail();
+        }));
+    }
+
+    private void proposeBudget(OrderSummary order) {
+        if (!canStartBudgetMutation(order)) return;
+        long session = sessionGeneration;
+        TextInputDialog dialog = new TextInputDialog("");
+        dialog.initOwner(ownerWindow); dialog.setTitle("Ajukan perubahan anggaran");
+        dialog.setHeaderText("Masukkan anggaran belanja baru dalam rupiah.");
+        dialog.setContentText("Anggaran (Rp):");
+        var answer = dialog.showAndWait();
+        if (answer.isEmpty() || !mutationContextStillCurrent(order, session)
+                || !canStartBudgetMutation(order)) return;
+        answer.ifPresent(value -> {
+            try {
+                long amount = Long.parseLong(value.strip());
+                if (amount <= order.budgetMinor()) throw new NumberFormatException();
+                Math.addExact(amount, order.feeMinor());
+                JsonObject payload = new JsonObject(); payload.addProperty("orderId", order.id().toString());
+                payload.addProperty("expectedVersion", order.version()); payload.addProperty("proposedBudgetMinor", amount);
+                pendingBudgetMutation = new PendingBudgetMutation(profile.id(), endpoint, order.id(),
+                        UUID.randomUUID(), P1Actions.BUDGET_PROPOSE, payload);
+                retryBudgetMutation(order);
+            } catch (NumberFormatException | ArithmeticException invalid) { showNotice("Masukkan nominal rupiah yang valid.", true); }
+        });
+    }
+
+    private void decideBudget(OrderSummary order, JsonObject request, String decision) {
+        if (!canStartBudgetMutation(order)) return;
+        JsonObject payload = new JsonObject();
+        payload.addProperty("orderId", order.id().toString());
+        payload.addProperty("budgetRequestId", safeString(request, "id", ""));
+        payload.addProperty("expectedVersion", order.version());
+        payload.addProperty("expectedRequestVersion", safeLong(request, "requestVersion", -1));
+        payload.addProperty("decision", decision);
+        pendingBudgetMutation = new PendingBudgetMutation(profile.id(), endpoint, order.id(), UUID.randomUUID(),
+                P1Actions.BUDGET_DECIDE, payload);
+        retryBudgetMutation(order);
+    }
+
+    private void retryBudgetMutation(OrderSummary order) {
+        PendingBudgetMutation pending = pendingBudgetMutation;
+        if (pending == null || connection == null || !pending.actorId().equals(profile.id())
+                || !pending.endpoint().equals(endpoint) || !pending.orderId().equals(order.id())) return;
+        long session = sessionGeneration;
+        long navigation = navigationGeneration;
+        setActivity("Menyimpan pengajuan anggaran…");
+        connection.requestJson(pending.action(), pending.operationId().toString(), pending.payload())
+                .whenComplete((result, failure) -> Platform.runLater(() -> {
+                    if (session != sessionGeneration || !pending.equals(pendingBudgetMutation) || connection == null) return;
+                    boolean visibleOrigin = isVisibleOrderDetail(order.id(), session, navigation);
+                    if (visibleOrigin) setActivity(null);
+                    if (failure != null) {
+                        ProtocolErrorCode rejected = errorCode(failure);
+                        if (isPersistedP1MutationRejection(rejected)) {
+                            pendingBudgetMutation = null;
+                            if (visibleOrigin) {
+                                invalidateBudgetInfo(order.id());
+                                showNotice(messageFor(rejected), true);
+                                refreshCurrentOrder();
+                            }
+                            return;
+                        }
+                        if (visibleOrigin) {
+                            showNotice("Pengajuan belum dapat dipastikan. Periksa ulang tindakan tersimpan.", true);
+                            renderDetail();
+                        }
+                        return;
+                    }
+                    pendingBudgetMutation = null;
+                    if (visibleOrigin) {
+                        invalidateBudgetInfo(order.id());
+                        showNotice("Status anggaran diperbarui.", false);
+                        refreshCurrentOrder();
+                    }
+                }));
+    }
+
+    private void chooseReceipt(OrderSummary order) {
+        long session = sessionGeneration;
+        long navigation = navigationGeneration;
+        if (hasPendingReceiptUpload() || !mutationContextStillCurrent(order, session)) {
+            if (hasPendingReceiptUpload()) showNotice("Ulangi unggah tersimpan sebelum memilih bukti lain.", true);
+            return;
+        }
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Pilih bukti belanja");
+        chooser.getExtensionFilters().add(new ExtensionFilter("Gambar JPEG atau PNG", "*.jpg", "*.jpeg", "*.png"));
+        java.io.File file = receiptFileChooser.choose(chooser, ownerWindow, false);
+        if (file == null || !isVisibleOrderDetail(order.id(), session, navigation)
+                || !mutationContextStillCurrent(order, session) || hasPendingReceiptUpload()) return;
+        setActivity("Memeriksa bukti belanja…");
+        fileWorker.execute(() -> {
+            try {
+                if (Files.size(file.toPath()) < 1 || Files.size(file.toPath()) > 5L * 1024 * 1024) {
+                    throw new IOException("Ukuran gambar harus maksimal 5 MB.");
+                }
+                byte[] bytes = Files.readAllBytes(file.toPath());
+                ReceiptImage image = validateReceipt(bytes);
+                JsonObject payload = attachmentPayload(order.id(), bytes, image.contentType());
+                Image preview = previewImage(bytes);
+                Platform.runLater(() -> {
+                    if (!isVisibleOrderDetail(order.id(), session, navigation)) return;
+                    setActivity(null);
+                    if (!mutationContextStillCurrent(order, session) || hasPendingReceiptUpload()) return;
+                    pendingReceiptUpload = new PendingReceiptUpload(profile.id(), endpoint, order.id(), UUID.randomUUID(),
+                            payload, bytes, image.contentType());
+                    showReceiptPreview(order, bytes, image.contentType(), true, preview, session, navigation);
+                });
+            } catch (Exception failure) {
+                Platform.runLater(() -> {
+                    if (isVisibleOrderDetail(order.id(), session, navigation)) {
+                        setActivity(null);
+                        showNotice("Berkas tidak dapat digunakan: " + safeMessage(failure), true);
+                    }
+                });
+            }
+        });
+    }
+
+    private void retryReceiptUpload(OrderSummary order) {
+        PendingReceiptUpload pending = pendingReceiptUpload;
+        if (pending == null || connection == null || !pending.actorId().equals(profile.id())
+                || !pending.endpoint().equals(endpoint) || !pending.orderId().equals(order.id())) return;
+        long session = sessionGeneration;
+        long navigation = navigationGeneration;
+        setActivity("Mengunggah bukti belanja…");
+        connection.requestBinaryUpload(P1Actions.ATTACHMENT_UPLOAD, pending.operationId().toString(),
+                pending.payload(), pending.bytes()).whenComplete((result, failure) -> Platform.runLater(() -> {
+            if (session != sessionGeneration || !pending.equals(pendingReceiptUpload) || connection == null) return;
+            boolean visibleOrigin = isVisibleOrderDetail(order.id(), session, navigation);
+            if (visibleOrigin) setActivity(null);
+            if (failure != null) {
+                ProtocolErrorCode rejected = errorCode(failure);
+                if (isPersistedP1MutationRejection(rejected)) {
+                    pendingReceiptUpload = null;
+                    if (visibleOrigin) {
+                        showNotice(messageFor(rejected), true);
+                        refreshCurrentOrder();
+                    }
+                    return;
+                }
+                if (visibleOrigin) {
+                    showNotice("Hasil unggah belum dapat dipastikan. Gunakan ulangi unggah tersimpan.", true);
+                    renderDetail();
+                }
+                return;
+            }
+            pendingReceiptUpload = null;
+            if (visibleOrigin) {
+                showNotice("Bukti belanja tersimpan.", false);
+                refreshCurrentOrder();
+            }
+        }));
+    }
+
+    private void downloadReceipt(OrderSummary order) {
+        if (!requireSession()) return;
+        long session = sessionGeneration;
+        long navigation = navigationGeneration;
+        setActivity("Memuat bukti belanja…");
+        JsonObject payload = new JsonObject();
+        payload.addProperty("orderId", order.id().toString());
+        connection.requestBinaryDownload(P1Actions.ATTACHMENT_DOWNLOAD, payload).whenComplete((download, failure) -> {
+            if (failure != null) {
+                Platform.runLater(() -> {
+                    if (isVisibleOrderDetail(order.id(), session, navigation)) {
+                        setActivity(null);
+                        showNotice("Bukti belanja belum dapat dimuat. Periksa koneksi atau hak akses.", true);
+                    }
+                });
+                return;
+            }
+            if (!isVisibleOrderDetail(order.id(), session, navigation)) return;
+            byte[] bytes = download.bytes();
+            fileWorker.execute(() -> {
+                try {
+                    JsonObject metadata = download.envelope().payload();
+                    String contentType = safeString(metadata, "contentType", "");
+                    String expected = safeString(metadata, "sha256", "");
+                    if (!order.id().toString().equals(safeString(metadata, "orderId", ""))
+                            || safeString(metadata, "attachmentId", "").isBlank()
+                            || bytes.length != safeLong(metadata, "size", -1)
+                            || !MessageDigest.isEqual(expected.getBytes(java.nio.charset.StandardCharsets.US_ASCII), sha256(bytes).getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
+                        throw new IOException("Pemeriksaan integritas bukti gagal.");
+                    }
+                    validateReceipt(bytes, contentType);
+                    Image preview = previewImage(bytes);
+                    Platform.runLater(() -> {
+                        if (!isVisibleOrderDetail(order.id(), session, navigation)) return;
+                        setActivity(null);
+                        showReceiptPreview(order, bytes, contentType, false, preview, session, navigation);
+                    });
+                } catch (Exception invalid) {
+                    Platform.runLater(() -> {
+                        if (isVisibleOrderDetail(order.id(), session, navigation)) {
+                            setActivity(null);
+                            showNotice("Bukti belanja rusak atau formatnya tidak didukung.", true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    private void showReceiptPreview(OrderSummary order, byte[] bytes, String contentType, boolean upload, Image image,
+            long expectedSession, long expectedNavigation) {
+        UUID stagedUploadId = upload && pendingReceiptUpload != null
+                ? pendingReceiptUpload.operationId() : null;
+        ImageView preview = new ImageView(image);
+        preview.setPreserveRatio(true);
+        preview.setFitWidth(720);
+        preview.setFitHeight(500);
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.initOwner(ownerWindow);
+        dialog.setTitle(upload ? "Pratinjau bukti belanja" : "Bukti belanja");
+        VBox content = new VBox(12, preview, new Label(upload ? "Pastikan gambar jelas sebelum disimpan." : "Bukti belanja untuk " + order.title()));
+        content.setPadding(new Insets(14));
+        dialog.getDialogPane().setContent(content);
+        ButtonType save = new ButtonType(upload ? "Unggah bukti" : "Simpan salinan", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(save, ButtonType.CANCEL);
+        var choice = dialog.showAndWait();
+        if (!isVisibleOrderDetail(order.id(), expectedSession, expectedNavigation)) {
+            clearUnsentReceiptUpload(stagedUploadId);
+            return;
+        }
+        if (choice.filter(save::equals).isEmpty()) {
+            clearUnsentReceiptUpload(stagedUploadId);
+            return;
+        }
+        if (upload) {
+            if (mutationContextStillCurrent(order, expectedSession)) retryReceiptUpload(order);
+            else clearUnsentReceiptUpload(stagedUploadId);
+        } else {
+            saveReceipt(order, bytes, contentType, expectedSession, expectedNavigation);
+        }
+    }
+
+    private void clearUnsentReceiptUpload(UUID operationId) {
+        if (operationId != null && pendingReceiptUpload != null
+                && operationId.equals(pendingReceiptUpload.operationId())) {
+            UUID orderId = pendingReceiptUpload.orderId();
+            pendingReceiptUpload = null;
+            if (currentScreen == Screen.DETAIL && selectedOrder != null && orderId.equals(selectedOrder.id())) {
+                renderDetail();
+            }
+        }
+    }
+
+    private void saveReceipt(OrderSummary order, byte[] bytes, String contentType, long expectedSession,
+            long expectedNavigation) {
+        if (!isVisibleOrderDetail(order.id(), expectedSession, expectedNavigation)) return;
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Simpan bukti belanja");
+        chooser.setInitialFileName("bukti-" + order.publicCode() + ("image/png".equals(contentType) ? ".png" : ".jpg"));
+        java.io.File destination = receiptFileChooser.choose(chooser, ownerWindow, true);
+        if (destination == null || !isVisibleOrderDetail(order.id(), expectedSession, expectedNavigation)) return;
+        byte[] copy = bytes.clone();
+        setActivity("Menyimpan bukti belanja…");
+        fileWorker.execute(() -> {
+            Path target = destination.toPath();
+            Path temp = null;
+            try {
+                temp = Files.createTempFile(target.getParent(), ".nitipyuk-", ".tmp");
+                Files.write(temp, copy);
+                try { Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+                catch (java.nio.file.AtomicMoveNotSupportedException unsupported) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING); }
+                Platform.runLater(() -> {
+                    if (!isVisibleOrderDetail(order.id(), expectedSession, expectedNavigation)) return;
+                    setActivity(null);
+                    showNotice("Bukti belanja berhasil disimpan.", false);
+                });
+            } catch (Exception failure) {
+                if (temp != null) try { Files.deleteIfExists(temp); } catch (IOException ignored) { }
+                Platform.runLater(() -> {
+                    if (!isVisibleOrderDetail(order.id(), expectedSession, expectedNavigation)) return;
+                    setActivity(null);
+                    showNotice("Bukti belanja tidak dapat disimpan: " + safeMessage(failure), true);
+                });
+            }
+        });
+    }
+
+    private static JsonObject attachmentPayload(UUID orderId, byte[] bytes, String contentType) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("orderId", orderId.toString()); payload.addProperty("size", bytes.length);
+        payload.addProperty("contentType", contentType); payload.addProperty("sha256", sha256(bytes));
+        return payload;
+    }
+
+    void setReceiptFileChooserForTesting(ReceiptFileChooser chooser) {
+        receiptFileChooser = Objects.requireNonNull(chooser, "chooser");
+    }
+
+    @FunctionalInterface
+    interface ReceiptFileChooser {
+        java.io.File choose(FileChooser chooser, Window owner, boolean save);
+    }
+
+    private static ReceiptImage validateReceipt(byte[] bytes) throws IOException {
+        String type = bytes.length >= 8 && (bytes[0] & 255) == 137 && bytes[1] == 80 ? "image/png" : "image/jpeg";
+        return validateReceipt(bytes, type);
+    }
+
+    private static ReceiptImage validateReceipt(byte[] bytes, String type) throws IOException {
+        if (bytes.length == 0 || bytes.length > 5 * 1024 * 1024 || !("image/png".equals(type) || "image/jpeg".equals(type))) throw new IOException("Format/ukuran tidak valid");
+        boolean png = bytes.length >= 8 && (bytes[0] & 255) == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71;
+        boolean jpeg = bytes.length >= 3 && (bytes[0] & 255) == 255 && (bytes[1] & 255) == 216 && (bytes[2] & 255) == 255;
+        if (("image/png".equals(type) && !png) || ("image/jpeg".equals(type) && !jpeg)) throw new IOException("Signature tidak cocok");
+        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            if (input == null) throw new IOException("Format gambar tidak didukung");
+            var readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) throw new IOException("Format gambar tidak didukung");
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                String format = reader.getFormatName().toLowerCase(Locale.ROOT);
+                if (format.equals("jpg")) format = "jpeg";
+                int width = reader.getWidth(0), height = reader.getHeight(0);
+                if (!type.substring("image/".length()).equals(format) || width < 1 || height < 1
+                        || width > 6000 || height > 6000 || (long) width * height > 12_000_000L
+                        || reader.read(0) == null) throw new IOException("Gambar tidak valid");
+            } finally { reader.dispose(); }
+        }
+        return new ReceiptImage(type);
+    }
+
+    private static String sha256(byte[] bytes) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    private static Image previewImage(byte[] bytes) throws IOException {
+        Image image = new Image(new ByteArrayInputStream(bytes), 760, 560, true, true);
+        if (image.isError()) throw new IOException("Gambar tidak dapat dipratinjau", image.getException());
+        return image;
     }
 
     private Node fulfillmentProgress(OrderStatus status) {
@@ -1017,6 +1585,523 @@ public final class MarketplaceController implements AutoCloseable {
         loadHistory(pageIndex, entries);
     }
 
+    private void renderMessages() {
+        screenBody.getChildren().clear();
+        if (selectedMessageOrderId == null || selectedMessageOrder == null) {
+            screenBody.getChildren().add(pageIntro("Pesan", "Percakapan titipan tersimpan di server."));
+            addNoticeAtTop();
+            HBox heading = new HBox(12);
+            heading.setAlignment(Pos.CENTER_LEFT);
+            Label title = sectionHeading("Percakapan titipan");
+            Region spacer = new Region();
+            HBox.setHgrow(spacer, Priority.ALWAYS);
+            heading.getChildren().addAll(title, spacer, outlineButton("Muat ulang", this::showMessages));
+            screenBody.getChildren().add(heading);
+            VBox conversations = new VBox(8);
+            conversations.getStyleClass().add("message-order-list");
+            conversations.setMaxWidth(920);
+            screenBody.getChildren().add(conversations);
+            loadMessageOrders(conversations);
+            return;
+        }
+
+        OrderListItem selected = selectedMessageOrder;
+        HBox pageHeader = new HBox(12);
+        pageHeader.setAlignment(Pos.CENTER_LEFT);
+        VBox context = new VBox(4);
+        Label title = new Label(selected.title());
+        title.setWrapText(true);
+        title.getStyleClass().add("market-page-heading");
+        Label code = new Label("Kode titipan · " + selected.publicCode());
+        code.getStyleClass().add("body-secondary");
+        context.getChildren().addAll(title, code);
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        pageHeader.getChildren().addAll(context, spacer,
+                outlineButton("Semua pesan", () -> { selectedMessageOrderId = null; selectedMessageOrder = null; showScreen(Screen.MESSAGES); }));
+        screenBody.getChildren().add(pageHeader);
+        addNoticeAtTop();
+
+        VBox conversation = new VBox(12);
+        conversation.getStyleClass().add("message-conversation");
+        conversation.setMaxWidth(Double.MAX_VALUE);
+        VBox history = new VBox(10);
+        history.getStyleClass().add("message-history");
+        history.setFillWidth(true);
+        ScrollPane scroll = new ScrollPane(history);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setPrefViewportHeight(360);
+        scroll.setMinHeight(220);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        TextArea composer = new TextArea();
+        composer.setId("messageComposer");
+        composer.setPromptText("Tulis pesan untuk peserta titipan…");
+        composer.setAccessibleText("Pesan untuk " + selected.title());
+        composer.setWrapText(true);
+        composer.setPrefRowCount(3);
+        composer.setMaxHeight(92);
+        boolean terminal = orderTerminal(selected.status());
+        Label guidance = new Label(terminal
+                ? "Riwayat percakapan tetap tersedia untuk titipan ini."
+                : "Gunakan chat untuk menyepakati koordinasi titipan.");
+        guidance.setWrapText(true);
+        guidance.getStyleClass().add("body-secondary");
+        Button send = primaryButton("Kirim pesan", () -> submitMessage(selected.id(), composer, history));
+        send.setAccessibleText("Kirim pesan untuk titipan " + selected.title());
+        HBox composerActions = new HBox(10);
+        composerActions.setAlignment(Pos.CENTER_RIGHT);
+        composerActions.getChildren().add(send);
+        if (terminal) {
+            composer.setDisable(true);
+            composer.setPromptText("Titipan selesai; pesan baru tidak tersedia.");
+            composerActions.getChildren().clear();
+        }
+        conversation.getChildren().addAll(scroll, guidance, composer, composerActions);
+        if (currentPendingMessage() != null && currentPendingMessage().orderId().equals(selected.id())) {
+            PendingMessage pending = currentPendingMessage();
+            VBox retry = new VBox(8);
+            retry.getStyleClass().add("message-retry");
+            Label retryText = new Label(pending.outcomeUnknown()
+                    ? "Hasil pesan belum dapat dipastikan. Kirim ulang pesan yang sama untuk memastikan tidak ada duplikat."
+                    : "Pesan sebelumnya ditolak. Perbaiki lalu kirim lagi jika diperlukan.");
+            retryText.setWrapText(true);
+            retryText.getStyleClass().add("body-secondary");
+            retry.getChildren().add(retryText);
+            if (pending.outcomeUnknown()) {
+                retry.getChildren().add(outlineButton("Kirim ulang pesan tersimpan", () -> retryPendingMessage(history)));
+            }
+            conversation.getChildren().add(retry);
+            composer.setText(pending.text());
+            if (pending.outcomeUnknown()) {
+                composer.setDisable(true);
+                send.setDisable(true);
+            }
+        } else if (currentPendingMessage() != null && currentPendingMessage().outcomeUnknown()) {
+            composer.setDisable(true);
+            send.setDisable(true);
+            conversation.getChildren().add(emptyState("Ada pesan yang belum dipastikan",
+                    "Kembali ke daftar pesan dan buka percakapan yang tertunda untuk mengulang dengan aman."));
+            conversation.getChildren().add(outlineButton("Kembali ke daftar pesan", () -> {
+                selectedMessageOrderId = null;
+                selectedMessageOrder = null;
+                showScreen(Screen.MESSAGES);
+            }));
+        }
+        screenBody.getChildren().add(conversation);
+        loadConversation(selected.id(), history, scroll);
+    }
+
+    private void loadMessageOrders(VBox target) {
+        if (!requireSession()) return;
+        long session = sessionGeneration;
+        long request = ++requestGeneration;
+        setActivity("Memuat percakapan…");
+        orders.myOrders(0, PAGE_SIZE, OrderClientService.Scope.ALL, OrderClientService.StatusGroup.ALL)
+                .whenComplete((result, failure) -> Platform.runLater(() -> {
+                    if (!accepts(session, request) || currentScreen != Screen.MESSAGES
+                            || selectedMessageOrderId != null) return;
+                    setActivity(null);
+                    target.getChildren().clear();
+                    if (failure != null) {
+                        target.getChildren().add(emptyState("Pesan belum dapat dimuat",
+                                "Periksa koneksi lalu coba muat ulang."));
+                        target.getChildren().add(outlineButton("Coba lagi", this::showMessages));
+                        return;
+                    }
+                    List<OrderListItem> eligible = result.items().stream().filter(item -> item.runnerId() != null).toList();
+                    if (eligible.isEmpty()) {
+                        target.getChildren().add(emptyState("Belum ada percakapan",
+                                "Chat tersedia setelah titipan memiliki runner."));
+                        return;
+                    }
+                    for (OrderListItem item : eligible) {
+                        String participant = orders.actorId().equals(item.requesterId())
+                                ? Objects.requireNonNullElse(item.runnerDisplayName(), "Runner")
+                                : item.requesterDisplayName();
+                        Button open = new Button();
+                        open.setMaxWidth(Double.MAX_VALUE);
+                        open.setAccessibleText("Buka percakapan titipan " + item.title() + " dengan " + participant);
+                        open.getStyleClass().add("message-order-card");
+                        VBox content = new VBox(5);
+                        Label orderTitle = new Label(item.title());
+                        orderTitle.setWrapText(true);
+                        orderTitle.getStyleClass().add("card-title");
+                        Label context = new Label(item.publicCode() + " · " + participant + " · " + statusLabel(item.status()));
+                        context.setWrapText(true);
+                        context.getStyleClass().add("body-secondary");
+                        content.getChildren().addAll(orderTitle, context);
+                        open.setGraphic(content);
+                        open.setOnAction(event -> {
+                            selectedMessageOrder = item;
+                            selectedMessageOrderId = item.id();
+                            notice = null;
+                            showScreen(Screen.MESSAGES);
+                        });
+                        target.getChildren().add(open);
+                    }
+                    if (result.hasMore()) {
+                        Label hint = new Label("Menampilkan 10 titipan pertama. Cari titipan di Pesanan Saya untuk membuka percakapan lainnya.");
+                        hint.setWrapText(true);
+                        hint.getStyleClass().add("body-secondary");
+                        target.getChildren().add(hint);
+                    }
+                }));
+    }
+
+    private void loadConversation(UUID orderId, VBox target, ScrollPane scroll) {
+        if (!requireSession()) return;
+        long session = sessionGeneration;
+        long request = ++requestGeneration;
+        setActivity("Memuat pesan…");
+        JsonObject firstPayload = pagingPayload(orderId, 0, MESSAGE_PAGE_SIZE);
+        connection.requestJson(P1Actions.MESSAGE_LIST, firstPayload).thenCompose(first -> {
+            int total = safeInt(first, "totalItems", 0);
+            int lastPage = total <= MESSAGE_PAGE_SIZE ? 0 : Math.max(0, (total - 1) / MESSAGE_PAGE_SIZE);
+            return lastPage == 0 ? CompletableFuture.completedFuture(first)
+                    : connection.requestJson(P1Actions.MESSAGE_LIST, pagingPayload(orderId, lastPage, MESSAGE_PAGE_SIZE));
+        }).whenComplete((result, failure) -> Platform.runLater(() ->
+                renderConversationPage(orderId, target, scroll, result, failure, session, request, -1)));
+    }
+
+    private void loadConversationPage(UUID orderId, VBox target, ScrollPane scroll, int page) {
+        if (!requireSession() || page < 0 || page >= messagePageCount) return;
+        long session = sessionGeneration;
+        long request = ++requestGeneration;
+        setActivity("Memuat riwayat pesan…");
+        connection.requestJson(P1Actions.MESSAGE_LIST, pagingPayload(orderId, page, MESSAGE_PAGE_SIZE))
+                .whenComplete((result, failure) -> Platform.runLater(() -> {
+                    renderConversationPage(orderId, target, scroll, result, failure, session, request, page);
+                }));
+    }
+
+    private void renderConversationPage(UUID orderId, VBox target, ScrollPane scroll,
+            JsonObject result, Throwable failure, long session, long request, int requestedPage) {
+            if (!accepts(session, request) || currentScreen != Screen.MESSAGES
+                    || !orderId.equals(selectedMessageOrderId)) return;
+            setActivity(null);
+            target.getChildren().clear();
+            if (failure != null) {
+                target.getChildren().add(emptyState("Pesan belum dapat dimuat",
+                        "Percakapan hanya terlihat oleh peserta titipan. Periksa koneksi lalu coba lagi."));
+                target.getChildren().add(outlineButton("Muat ulang pesan", () -> loadConversation(orderId, target, scroll)));
+                return;
+            }
+            int total = safeInt(result, "totalItems", 0);
+            messagePageCount = Math.max(1, (total + MESSAGE_PAGE_SIZE - 1) / MESSAGE_PAGE_SIZE);
+            messagePageIndex = requestedPage < 0 ? messagePageCount - 1
+                    : Math.min(requestedPage, messagePageCount - 1);
+            if (messagePageCount > 1) {
+                HBox pageControls = new HBox(8);
+                pageControls.setAlignment(Pos.CENTER_LEFT);
+                Button older = outlineButton("Pesan sebelumnya", () -> loadConversationPage(orderId, target, scroll, messagePageIndex - 1));
+                older.setDisable(messagePageIndex <= 0);
+                Button newer = outlineButton("Pesan lebih baru", () -> loadConversationPage(orderId, target, scroll, messagePageIndex + 1));
+                newer.setDisable(messagePageIndex >= messagePageCount - 1);
+                Label pageStatus = new Label("Halaman " + (messagePageIndex + 1) + " dari " + messagePageCount);
+                pageStatus.getStyleClass().add("body-secondary");
+                pageControls.getChildren().addAll(older, pageStatus, newer);
+                target.getChildren().add(pageControls);
+            }
+            JsonArray messages = jsonArray(result.get("messages"));
+            if (messages.isEmpty()) {
+                target.getChildren().add(emptyState("Belum ada pesan", "Mulai percakapan dengan pesan pertama."));
+            } else {
+                for (JsonElement element : messages) {
+                    if (element != null && element.isJsonObject()) target.getChildren().add(messageBubble(element.getAsJsonObject()));
+                }
+            }
+            Platform.runLater(() -> scroll.setVvalue(1.0));
+    }
+
+    private Node messageBubble(JsonObject message) {
+        String senderId = safeString(message, "senderId", "");
+        boolean own = profile != null && profile.id().toString().equals(senderId);
+        VBox bubble = new VBox(4);
+        bubble.getStyleClass().addAll("message-bubble", own ? "message-own" : "message-other");
+        Label by = new Label(own ? "Kamu" : safeString(message, "senderDisplayName", "Peserta"));
+        by.getStyleClass().add("message-sender");
+        Label text = new Label(safeString(message, "text", ""));
+        text.setWrapText(true);
+        text.setMaxWidth(Double.MAX_VALUE);
+        text.getStyleClass().add("body-primary");
+        long time = safeLong(message, "createdAtMs", 0);
+        Label timestamp = new Label(time <= 0 ? "" : LOCAL_DATE_TIME.format(Instant.ofEpochMilli(time)
+                .atZone(ZoneId.systemDefault())));
+        timestamp.getStyleClass().add("body-secondary");
+        bubble.getChildren().addAll(by, text, timestamp);
+        bubble.setMaxWidth(620);
+        HBox row = new HBox(bubble);
+        row.setAlignment(own ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+        row.setMaxWidth(Double.MAX_VALUE);
+        row.setAccessibleText(by.getText() + ": " + text.getText() + (timestamp.getText().isBlank() ? "" : ", " + timestamp.getText()));
+        return row;
+    }
+
+    private void submitMessage(UUID orderId, TextArea composer, VBox history) {
+        if (selectedMessageOrder != null && orderId.equals(selectedMessageOrder.id())
+                && orderTerminal(selectedMessageOrder.status())) {
+            showNotice("Titipan telah berakhir. Riwayat pesan tetap dapat dibaca.", true);
+            return;
+        }
+        String text = cleanText(composer.getText());
+        if (text == null || text.isBlank() || text.codePointCount(0, text.length()) > 2000) {
+            showNotice("Tulis pesan antara 1–2.000 karakter.", true);
+            composer.requestFocus();
+            return;
+        }
+        PendingMessage existing = currentPendingMessage();
+        if (existing != null && existing.outcomeUnknown()) {
+            if (existing.orderId().equals(orderId)) {
+                retryPendingMessage(history);
+            } else {
+                showNotice("Selesaikan pesan tertunda pada percakapan asal terlebih dahulu.", true);
+            }
+            return;
+        }
+        pendingMessage = new PendingMessage(profile.id(), endpoint, orderId, UUID.randomUUID(), text);
+        sendPendingMessage(history);
+    }
+
+    private void retryPendingMessage(VBox history) {
+        PendingMessage pending = currentPendingMessage();
+        if (pending != null && pending.outcomeUnknown() && connection != null) sendPendingMessage(history);
+    }
+
+    private PendingMessage currentPendingMessage() {
+        return pendingMessage != null && profile != null && endpoint != null
+                && profile.id().equals(pendingMessage.actorId()) && endpoint.equals(pendingMessage.endpoint())
+                ? pendingMessage : null;
+    }
+
+    private void sendPendingMessage(VBox history) {
+        if (pendingMessage == null || connection == null || busy) return;
+        PendingMessage pending = pendingMessage;
+        JsonObject payload = new JsonObject();
+        payload.addProperty("orderId", pending.orderId().toString());
+        payload.addProperty("text", pending.text());
+        long session = sessionGeneration;
+        long navigation = navigationGeneration;
+        setActivity("Mengirim pesan…");
+        connection.requestJson(P1Actions.MESSAGE_SEND, pending.operationId().toString(), payload)
+                .whenComplete((result, failure) -> Platform.runLater(() -> {
+                    if (session != sessionGeneration || connection == null || !pending.equals(pendingMessage)) return;
+                    boolean visibleOrigin = isVisibleMessageContext(pending.orderId(), session, navigation);
+                    if (visibleOrigin) setActivity(null);
+                    if (failure != null) {
+                        ProtocolErrorCode rejected = errorCode(failure);
+                        if (isPersistedP1MutationRejection(rejected)) {
+                            pendingMessage = pending.knownRejected();
+                            notice = messageFor(rejected);
+                            noticeIsError = true;
+                            if (visibleOrigin) {
+                                renderMessages();
+                            }
+                            return;
+                        }
+                        notice = "Pesan belum dapat dipastikan. Saat tersambung, kirim ulang pesan tersimpan.";
+                        noticeIsError = true;
+                        if (visibleOrigin) {
+                            renderMessages();
+                        }
+                        return;
+                    }
+                    pendingMessage = null;
+                    notice = "Pesan terkirim.";
+                    noticeIsError = false;
+                    if (visibleOrigin) {
+                        renderMessages();
+                    }
+                }));
+    }
+
+    private void renderNotifications() {
+        screenBody.getChildren().setAll(pageIntro("Notifikasi", "Perubahan titipan dan pesan dari peserta."));
+        addNoticeAtTop();
+        VBox list = new VBox(8);
+        list.getStyleClass().add("notification-list");
+        list.setMaxWidth(980);
+        screenBody.getChildren().add(list);
+        if (!requireSession()) return;
+        long session = sessionGeneration;
+        long request = ++requestGeneration;
+        setActivity("Memuat notifikasi…");
+        connection.requestJson(P1Actions.NOTIFICATION_LIST, pagingPayload(0, PAGE_SIZE))
+                .whenComplete((result, failure) -> Platform.runLater(() -> {
+                    if (!accepts(session, request) || currentScreen != Screen.NOTIFICATIONS) return;
+                    setActivity(null);
+                    list.getChildren().clear();
+                    if (failure != null) {
+                        list.getChildren().add(emptyState("Notifikasi belum dapat dimuat",
+                                "Periksa koneksi dan muat ulang setelah tersambung."));
+                        list.getChildren().add(outlineButton("Coba lagi", this::showNotifications));
+                        return;
+                    }
+                    JsonArray values = jsonArray(result.get("notifications"));
+                    if (values.isEmpty()) {
+                        list.getChildren().add(emptyState("Belum ada notifikasi", "Aktivitas titipan dan pesan akan muncul di sini."));
+                        return;
+                    }
+                    for (JsonElement element : values) {
+                        if (element == null || !element.isJsonObject()) continue;
+                        JsonObject notification = element.getAsJsonObject();
+                        String kind = safeString(notification, "kind", "ORDER_STATUS");
+                        String orderId = safeString(notification, "orderId", "");
+                        VBox card = new VBox(6);
+                        card.getStyleClass().add("notification-card");
+                        HBox top = new HBox(8);
+                        top.setAlignment(Pos.CENTER_LEFT);
+                        Label tag = new Label(notificationKind(kind));
+                        tag.getStyleClass().add("notification-kind");
+                        Region spacer = new Region();
+                        HBox.setHgrow(spacer, Priority.ALWAYS);
+                        long time = safeLong(notification, "occurredAtMs", 0);
+                        Label timestamp = new Label(time <= 0 ? "" : LOCAL_DATE_TIME.format(Instant.ofEpochMilli(time)
+                                .atZone(ZoneId.systemDefault())));
+                        timestamp.getStyleClass().add("body-secondary");
+                        top.getChildren().addAll(tag, spacer, timestamp);
+                        Label title = new Label(safeString(notification, "title", "Titipan"));
+                        title.setWrapText(true);
+                        title.getStyleClass().add("card-title");
+                        Label summary = new Label(safeString(notification, "summary", "Ada aktivitas baru."));
+                        summary.setWrapText(true);
+                        summary.getStyleClass().add("body-secondary");
+                        card.getChildren().addAll(top, title, summary);
+                        if (!orderId.isBlank()) {
+                            Button open = outlineButton("Lihat titipan", () -> {
+                                try { openDetail(UUID.fromString(orderId), Screen.NOTIFICATIONS); }
+                                catch (IllegalArgumentException ignored) { showNotice("Notifikasi tidak dapat dibuka.", true); }
+                            });
+                            card.getChildren().add(open);
+                        }
+                        list.getChildren().add(card);
+                    }
+                }));
+    }
+
+    private void resetServerEventQueue(long generation) {
+        serverEvents.activate(generation);
+    }
+
+    private void enqueueServerEvent(ProtocolEnvelope event, long expectedSession) {
+        if (event.type() != id.nitipyuk.shared.protocol.MessageType.EVENT) return;
+        int effect = switch (event.event()) {
+            case "MESSAGE_CREATED" -> EVENT_MESSAGE;
+            case "ORDER_CHANGED", "ATTACHMENT_AVAILABLE" -> EVENT_ORDER;
+            case "MARKETPLACE_CHANGED" -> EVENT_MARKETPLACE;
+            default -> 0;
+        };
+        serverEvents.submit(expectedSession, effect);
+    }
+
+    /** Coalesces push hints into one authoritative refresh for the currently visible surface. */
+    private void handleServerEventEffects(int effects) {
+        if ((effects & EVENT_ORDER) != 0 && selectedOrder != null) {
+            invalidateBudgetInfo(selectedOrder.id());
+        }
+        if ((currentScreen == Screen.NOTIFICATIONS)
+                && (effects & (EVENT_MESSAGE | EVENT_ORDER)) != 0) {
+            renderNotifications();
+            return;
+        }
+        if (currentScreen == Screen.MESSAGES) {
+            if ((effects & EVENT_ORDER) != 0 && selectedMessageOrderId != null) {
+                refreshConversationOrder(selectedMessageOrderId);
+            } else if ((effects & (EVENT_MESSAGE | EVENT_ORDER)) != 0) {
+                renderMessages();
+            }
+            return;
+        }
+        if (currentScreen == Screen.DETAIL && (effects & EVENT_ORDER) != 0) {
+            refreshCurrentOrder();
+            return;
+        }
+        if ((currentScreen == Screen.DASHBOARD || currentScreen == Screen.EXPLORE)
+                && (effects & EVENT_MARKETPLACE) != 0) {
+            showScreen(currentScreen);
+        }
+    }
+
+    private void refreshConversationOrder(UUID orderId) {
+        if (orders == null) return;
+        long session = sessionGeneration;
+        orders.detail(orderId).whenComplete((summary, failure) -> Platform.runLater(() -> {
+            if (session != sessionGeneration || currentScreen != Screen.MESSAGES || !orderId.equals(selectedMessageOrderId)) return;
+            if (failure != null) {
+                showNotice("Status titipan belum diperbarui. Muat ulang sebelum mengirim pesan.", true);
+                return;
+            }
+            selectedMessageOrder = messageOrderItem(summary);
+            renderMessages();
+        }));
+    }
+
+    private static OrderListItem messageOrderItem(OrderSummary order) {
+        return new OrderListItem(order.id(), order.publicCode(), order.requesterId(), order.requesterDisplayName(),
+                order.runnerId(), order.runnerDisplayName(), order.title(), order.purchaseLocation(), order.budgetMinor(),
+                order.feeMinor(), order.actualCostMinor(), order.status(), order.deadlineMs(), order.version(),
+                order.createdAtMs(), order.updatedAtMs(), order.acceptedAtMs());
+    }
+
+    private static JsonObject pagingPayload(int page, int pageSize) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("page", page);
+        payload.addProperty("pageSize", pageSize);
+        return payload;
+    }
+
+    private static JsonObject pagingPayload(UUID orderId, int page, int pageSize) {
+        JsonObject payload = pagingPayload(page, pageSize);
+        payload.addProperty("orderId", orderId.toString());
+        return payload;
+    }
+
+    private static JsonArray jsonArray(JsonElement value) {
+        return value != null && value.isJsonArray() ? value.getAsJsonArray() : new JsonArray();
+    }
+
+    private static String safeString(JsonObject json, String name, String fallback) {
+        JsonElement value = json.get(name);
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                ? value.getAsString() : fallback;
+    }
+
+    private static int safeInt(JsonObject json, String name, int fallback) {
+        try { return json.has(name) ? json.get(name).getAsInt() : fallback; }
+        catch (RuntimeException ignored) { return fallback; }
+    }
+
+    private static long safeLong(JsonObject json, String name, long fallback) {
+        try { return json.has(name) ? json.get(name).getAsLong() : fallback; }
+        catch (RuntimeException ignored) { return fallback; }
+    }
+
+    private static UUID parseUuid(String value) {
+        try { return UUID.fromString(value); }
+        catch (IllegalArgumentException ignored) { return null; }
+    }
+
+    private static boolean orderTerminal(OrderStatus status) {
+        return status == OrderStatus.COMPLETED || status == OrderStatus.CANCELLED || status == OrderStatus.EXPIRED;
+    }
+
+    private static String safeMessage(Throwable failure) {
+        Throwable cause = failure;
+        while ((cause instanceof CompletionException || cause instanceof java.util.concurrent.ExecutionException)
+                && cause.getCause() != null) cause = cause.getCause();
+        String message = cause.getMessage();
+        return message == null || message.isBlank() ? "periksa kembali berkas" : message;
+    }
+
+    private static String notificationKind(String kind) {
+        return switch (kind) {
+            case "MESSAGE" -> "Pesan";
+            case "RECEIPT" -> "Bukti belanja";
+            case "BUDGET" -> "Perubahan anggaran";
+            default -> "Status titipan";
+        };
+    }
+
     private void loadHistory(int page) {
         pageIndex = page;
         showScreen(Screen.HISTORY);
@@ -1363,7 +2448,7 @@ public final class MarketplaceController implements AutoCloseable {
         }
         long session = sessionGeneration;
         Screen submittedScreen = currentScreen;
-        long request = ++requestGeneration;
+        long navigation = navigationGeneration;
         if (!pendingMutations.isCurrent(operation)) {
             return;
         }
@@ -1374,10 +2459,8 @@ public final class MarketplaceController implements AutoCloseable {
                 return;
             }
             operationRequestInFlight = false;
-            boolean stillOnSubmittedScreen = request == requestGeneration && currentScreen == submittedScreen;
-            if (stillOnSubmittedScreen) {
-                setBusy(false, null);
-            }
+            boolean stillOnSubmittedScreen = navigation == navigationGeneration && currentScreen == submittedScreen;
+            setBusy(false, null);
             if (failure != null) {
                 ProtocolErrorCode code = errorCode(failure);
                 if (OrderClientService.isPersistedLogicalOutcome(code)) {
@@ -1424,7 +2507,7 @@ public final class MarketplaceController implements AutoCloseable {
         }
         long session = sessionGeneration;
         Screen submittedScreen = currentScreen;
-        long request = ++requestGeneration;
+        long navigation = navigationGeneration;
         operationRequestInFlight = true;
         setBusy(true, "Memeriksa hasil tindakan…");
         orders.operationStatus(operation).whenComplete((status, failure) -> Platform.runLater(() -> {
@@ -1432,10 +2515,8 @@ public final class MarketplaceController implements AutoCloseable {
                 return;
             }
             operationRequestInFlight = false;
-            boolean stillOnSubmittedScreen = request == requestGeneration && currentScreen == submittedScreen;
-            if (stillOnSubmittedScreen) {
-                setBusy(false, null);
-            }
+            boolean stillOnSubmittedScreen = navigation == navigationGeneration && currentScreen == submittedScreen;
+            setBusy(false, null);
             if (failure != null) {
                 renderRecoveryBanner();
                 if (stillOnSubmittedScreen) {
@@ -1561,6 +2642,7 @@ public final class MarketplaceController implements AutoCloseable {
     private void refreshCurrentOrder() {
         if ((currentScreen == Screen.DETAIL || currentScreen == Screen.EDIT)
                 && selectedOrder != null && orders != null) {
+            invalidateBudgetInfo(selectedOrder.id());
             long session = sessionGeneration;
             long request = ++requestGeneration;
             Screen refreshScreen = currentScreen;
@@ -1653,6 +2735,7 @@ public final class MarketplaceController implements AutoCloseable {
         }
         returnScreen = from == Screen.DETAIL ? listOrigin : from;
         selectedOrder = null;
+        invalidateBudgetInfo(orderId);
         detailRequestId = orderId;
         detailNoticeToRestore = successNotice;
         detailNoticeToRestoreIsError = false;
@@ -1665,6 +2748,18 @@ public final class MarketplaceController implements AutoCloseable {
         screenBody.getChildren().clear();
         screenBody.getChildren().setAll(pageIntro("Memuat detail titipan…"));
         loadDetail(orderId, sessionGeneration, requestGeneration, successNotice);
+    }
+
+    private void invalidateBudgetInfo(UUID orderId) {
+        if (orderId == null) return;
+        if (currentBudgetInfo != null && orderId.toString().equals(safeString(currentBudgetInfo, "orderId", ""))) {
+            currentBudgetInfo = null;
+            budgetLoadFailed = false;
+        }
+        if (orderId.equals(budgetLoadingOrderId)) {
+            budgetRequestGeneration++;
+            budgetLoadingOrderId = null;
+        }
     }
 
     private void openHistory(OrderSummary order) {
@@ -1833,6 +2928,8 @@ public final class MarketplaceController implements AutoCloseable {
                 }
             }
             case HISTORY -> showScreen(Screen.HISTORY);
+            case MESSAGES -> showMessages();
+            case NOTIFICATIONS -> showNotifications();
             case CREATE, EDIT -> { }
         }
     }
@@ -2325,6 +3422,17 @@ public final class MarketplaceController implements AutoCloseable {
         return cause instanceof AuthenticationService.Rejected rejected ? rejected.code() : null;
     }
 
+    /** These codes are produced by transactionally stored M4 domain outcomes. Transport and precheck
+     * rejections must keep the operation ID and payload pending because the mutation may have committed. */
+    private static boolean isPersistedP1MutationRejection(ProtocolErrorCode code) {
+        if (code == null) return false;
+        return switch (code) {
+            case FORBIDDEN, NOT_FOUND, ORDER_NOT_AVAILABLE, VERSION_CONFLICT,
+                    INVALID_TRANSITION, BUDGET_EXCEEDED -> true;
+            default -> false;
+        };
+    }
+
     private static String messageFor(ProtocolErrorCode code) {
         if (code == null) {
             return "Tidak dapat memuat data. Periksa koneksi lalu coba lagi.";
@@ -2349,15 +3457,17 @@ public final class MarketplaceController implements AutoCloseable {
     @Override
     public void close() {
         clearSession();
+        fileWorker.shutdownNow();
     }
 
-    public enum Section { DASHBOARD, EXPLORE, MY_ORDERS }
+    public enum Section { DASHBOARD, EXPLORE, MY_ORDERS, MESSAGES, NOTIFICATIONS }
 
     public record Presentation(String title, Section selectedSection, String captureState) { }
 
     private enum Screen {
         DASHBOARD("Beranda"), EXPLORE("Jelajahi"), CREATE("Buat Titipan"), EDIT("Ubah Titipan"),
-        DETAIL("Detail Titipan"), MY_ORDERS("Pesanan Saya"), HISTORY("Riwayat Titipan");
+        DETAIL("Detail Titipan"), MY_ORDERS("Pesanan Saya"), HISTORY("Riwayat Titipan"),
+        MESSAGES("Pesan"), NOTIFICATIONS("Notifikasi");
 
         private final String title;
 
@@ -2425,6 +3535,32 @@ public final class MarketplaceController implements AutoCloseable {
             return form;
         }
     }
+
+    private record PendingMessage(UUID actorId, ServerEndpoint endpoint, UUID orderId,
+            UUID operationId, String text, boolean outcomeUnknown) {
+        private PendingMessage(UUID actorId, ServerEndpoint endpoint, UUID orderId, UUID operationId, String text) {
+            this(actorId, endpoint, orderId, operationId, text, true);
+        }
+
+        private PendingMessage knownRejected() {
+            return new PendingMessage(actorId, endpoint, orderId, operationId, text, false);
+        }
+    }
+
+    private record PendingReceiptUpload(UUID actorId, ServerEndpoint endpoint, UUID orderId,
+            UUID operationId, JsonObject payload, byte[] bytes, String contentType) {
+        private PendingReceiptUpload { payload = payload.deepCopy(); bytes = bytes.clone(); }
+        @Override public JsonObject payload() { return payload.deepCopy(); }
+        @Override public byte[] bytes() { return bytes.clone(); }
+    }
+
+    private record PendingBudgetMutation(UUID actorId, ServerEndpoint endpoint, UUID orderId,
+            UUID operationId, String action, JsonObject payload) {
+        private PendingBudgetMutation { payload = payload.deepCopy(); }
+        @Override public JsonObject payload() { return payload.deepCopy(); }
+    }
+
+    private record ReceiptImage(String contentType) { }
 
     private static final class LabelNode extends Label {
         private LabelNode(Node content) {

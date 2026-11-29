@@ -38,7 +38,7 @@ class OrderHistoryMigrationTest {
         }
 
         SqliteDatabase migrated = new SqliteDatabase(path);
-        assertEquals(2, migrated.currentSchemaVersion());
+        assertEquals(3, migrated.currentSchemaVersion());
         try (Connection connection = migrated.openConnection();
                 PreparedStatement statement = connection.prepareStatement(
                         "SELECT id, resulting_version FROM order_status_history ORDER BY order_id, resulting_version");
@@ -93,6 +93,31 @@ class OrderHistoryMigrationTest {
                 while (columns.next()) {
                     assertFalse("resulting_version".equals(columns.getString("name")));
                 }
+            }
+        }
+    }
+
+    @Test
+    void failedV3MigrationRollsBackEarlierTablesAndKeepsVersionTwo() throws Exception {
+        Path path = temporaryDirectory.resolve("schema-v2-p1-rollback.sqlite");
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path);
+                Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE schema_version(singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL)");
+            statement.execute("INSERT INTO schema_version(singleton, version) VALUES (1, 2)");
+            statement.execute("CREATE TABLE attachments (preexisting_migration_conflict TEXT)");
+        }
+
+        assertThrows(java.sql.SQLException.class, () -> new SqliteDatabase(path));
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path);
+                Statement statement = connection.createStatement()) {
+            try (ResultSet version = statement.executeQuery("SELECT version FROM schema_version WHERE singleton = 1")) {
+                assertTrue(version.next());
+                assertEquals(2, version.getInt(1));
+            }
+            try (ResultSet messages = statement.executeQuery(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages'")) {
+                assertTrue(messages.next());
+                assertEquals(0, messages.getInt(1), "V3 must roll back tables created before the conflict");
             }
         }
     }

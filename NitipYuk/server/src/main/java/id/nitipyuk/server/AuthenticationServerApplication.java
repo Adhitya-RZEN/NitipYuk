@@ -1,9 +1,16 @@
 package id.nitipyuk.server;
 
 import id.nitipyuk.server.auth.AuthenticationRequestHandler;
+import id.nitipyuk.server.attachment.AttachmentService;
+import id.nitipyuk.server.discovery.UdpDiscoveryServer;
+import id.nitipyuk.server.messaging.MessagingService;
 import id.nitipyuk.server.network.ApplicationRequestHandler;
+import id.nitipyuk.server.network.P1RequestHandler;
+import id.nitipyuk.server.network.SessionEventPublisher;
 import id.nitipyuk.server.network.TcpServer;
 import id.nitipyuk.server.network.TcpServerConfig;
+import id.nitipyuk.server.order.BudgetRequestHandler;
+import id.nitipyuk.server.order.BudgetService;
 import id.nitipyuk.server.order.OrderExpiryWorker;
 import id.nitipyuk.server.order.OrderRequestHandler;
 import id.nitipyuk.server.order.OrderService;
@@ -28,7 +35,8 @@ public final class AuthenticationServerApplication {
     public static void main(String[] args) throws Exception {
         Options options = parse(args);
         if (options.help()) {
-            System.out.println("Usage: AuthenticationServerApplication [--bind 127.0.0.1] [--port 5050] [--db data/nitipyuk.sqlite]");
+            System.out.println("Usage: AuthenticationServerApplication [--bind 127.0.0.1] [--port 5050] "
+                    + "[--udp-port 5051] [--db data/nitipyuk.sqlite]");
             return;
         }
 
@@ -49,28 +57,46 @@ public final class AuthenticationServerApplication {
                 Duration.ofHours(12), config.maxSessions(), Clock.systemUTC());
         AuthenticationRequestHandler handler = new AuthenticationRequestHandler(
                 accounts, new PasswordHasher(), sessions);
-        OrderService orders = new OrderService(database, writes, new IdempotencyStore(writes));
+        IdempotencyStore operations = new IdempotencyStore(writes);
+        SessionEventPublisher events = new SessionEventPublisher(database, sessions);
+        OrderService orders = new OrderService(database, writes, operations);
         OrderExpiryWorker expiryWorker = new OrderExpiryWorker(orders);
+        BudgetRequestHandler budgets = new BudgetRequestHandler(
+                new BudgetService(database, writes, operations), sessions, events::publishBudgetChanged);
+        P1RequestHandler p1 = new P1RequestHandler(
+                new MessagingService(database, operations), new AttachmentService(database, writes, operations),
+                budgets, sessions, events);
         ApplicationRequestHandler applicationHandler = new ApplicationRequestHandler(
-                handler, new OrderRequestHandler(orders, sessions));
+                handler, new OrderRequestHandler(orders, sessions, events::publishOrderChanged), p1);
         TcpServer server = new TcpServer(config, ApplicationRequestHandler.ALL_ACTIONS, applicationHandler);
         server.start();
+        events.attach(server);
+        UdpDiscoveryServer discovery = new UdpDiscoveryServer(
+                options.bindAddress(), server.localPort(), options.udpPort());
+        try {
+            discovery.start();
+        } catch (Exception failure) {
+            server.close();
+            throw failure;
+        }
         expiryWorker.start();
 
         CountDownLatch shutdown = new CountDownLatch(1);
         Thread shutdownHook = new Thread(() -> {
             expiryWorker.close();
+            discovery.close();
             server.close();
             shutdown.countDown();
         }, "nitipyuk-auth-shutdown");
         Runtime.getRuntime().addShutdownHook(shutdownHook);
-        System.out.printf("NitipYuk authentication server listening on %s:%d (SQLite: %s)%n",
-                options.bindAddress().getHostAddress(), server.localPort(), databasePath);
+        System.out.printf("NitipYuk server listening on %s:%d (discovery UDP %d; SQLite: %s)%n",
+                options.bindAddress().getHostAddress(), server.localPort(), discovery.localPort(), databasePath);
         try {
             shutdown.await();
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             expiryWorker.close();
+            discovery.close();
             server.close();
         }
     }
@@ -78,12 +104,14 @@ public final class AuthenticationServerApplication {
     private static Options parse(String[] args) throws UnknownHostException {
         InetAddress bind = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
         int port = 5050;
+        int udpPort = 5051;
         Path databasePath = Path.of("data", "nitipyuk.sqlite");
         boolean help = false;
         for (int index = 0; index < args.length; index++) {
             switch (args[index]) {
                 case "--bind" -> bind = parseBind(requireValue(args, ++index, "--bind"));
                 case "--port" -> port = Integer.parseInt(requireValue(args, ++index, "--port"));
+                case "--udp-port" -> udpPort = Integer.parseInt(requireValue(args, ++index, "--udp-port"));
                 case "--db" -> databasePath = Path.of(requireValue(args, ++index, "--db"));
                 case "--help", "-h" -> help = true;
                 default -> throw new IllegalArgumentException("Unknown server option: " + args[index]);
@@ -93,7 +121,10 @@ public final class AuthenticationServerApplication {
             throw new IllegalArgumentException("Database path is required");
         }
         // TcpServerConfig rejects non-local and non-private bind addresses.
-        return new Options(bind, port, databasePath, help);
+        if (udpPort < 0 || udpPort > 65535) {
+            throw new IllegalArgumentException("UDP discovery port must be 0..65535");
+        }
+        return new Options(bind, port, udpPort, databasePath, help);
     }
 
     private static String requireValue(String[] args, int index, String option) {
@@ -126,5 +157,5 @@ public final class AuthenticationServerApplication {
         throw new IllegalArgumentException("Bind value must be a numeric IP address or localhost");
     }
 
-    private record Options(InetAddress bindAddress, int port, Path databasePath, boolean help) { }
+    private record Options(InetAddress bindAddress, int port, int udpPort, Path databasePath, boolean help) { }
 }

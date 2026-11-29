@@ -50,7 +50,7 @@ public record TcpClientConfig(
         return new TcpClientConfig(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(10),
                 Duration.ofSeconds(15), Duration.ofSeconds(45), Duration.ofSeconds(60),
                 Duration.ofSeconds(5), Duration.ofSeconds(5),
-                64, 64, 2L * 1024 * 1024);
+                64, 64, 8L * 1024 * 1024);
     }
 
     static int millis(Duration duration, String name) {

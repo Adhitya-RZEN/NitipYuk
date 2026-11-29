@@ -46,11 +46,15 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
 import javafx.scene.image.PixelReader;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.StackPane;
 import javafx.scene.text.Text;
 import javafx.stage.Stage;
+import javafx.stage.Window;
+import javafx.animation.PauseTransition;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -391,6 +395,157 @@ class MarketplaceDelayedResponseFxTest {
                 saveSnapshot(stageRef.get(), screenshotDirectory.resolve("wp07-11-conflict-order-no-longer-available.png"));
                 return null;
             });
+
+            fx(() -> {
+                controllerRef.get().showMessages();
+                return null;
+            });
+            awaitFx(() -> accessibleButton(stageRef.get().getScene().getRoot(),
+                            "Buka percakapan titipan Titipan versi terbaru dari server dengan Dina Pemesan") != null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                accessibleButton(stageRef.get().getScene().getRoot(),
+                        "Buka percakapan titipan Titipan versi terbaru dari server dengan Dina Pemesan").fire();
+                return null;
+            });
+            awaitFx(() -> stageRef.get().getScene().getRoot().lookup("#messageComposer") instanceof TextArea
+                            && button(stageRef.get().getScene().getRoot(), "Kirim pesan") != null
+                            && !button(stageRef.get().getScene().getRoot(), "Kirim pesan").isDisabled(),
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                ((TextArea) stageRef.get().getScene().getRoot().lookup("#messageComposer"))
+                        .setText("Pesan pemulihan setelah penolakan.");
+                button(stageRef.get().getScene().getRoot(), "Kirim pesan").fire();
+                return null;
+            });
+            assertTrue(peer.messageRejected.await(3, TimeUnit.SECONDS));
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(),
+                            "Tindakan ini tidak sesuai dengan tahap titipan.")
+                            && button(stageRef.get().getScene().getRoot(), "Kirim pesan") != null
+                            && !button(stageRef.get().getScene().getRoot(), "Kirim pesan").isDisabled()
+                            && button(stageRef.get().getScene().getRoot(), "Kirim ulang pesan tersimpan") == null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                TextArea composer = (TextArea) stageRef.get().getScene().getRoot().lookup("#messageComposer");
+                assertFalse(composer.isDisabled());
+                assertEquals("Pesan pemulihan setelah penolakan.", composer.getText());
+                button(stageRef.get().getScene().getRoot(), "Kirim pesan").fire();
+                return null;
+            });
+            assertTrue(peer.messageAccepted.await(3, TimeUnit.SECONDS));
+            assertFalse(Objects.equals(peer.rejectedMessageOperationId.get(), peer.acceptedMessageOperationId.get()),
+                    "a definite rejection is resolved and a fresh operation ID is used for the next send");
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(), "Pesan terkirim."), Duration.ofSeconds(5));
+            awaitFx(() -> messageViewIdle(stageRef.get(), "Kirim pesan"), Duration.ofSeconds(5));
+
+            peer.transientMessageStep.set(0);
+            fx(() -> {
+                ((TextArea) stageRef.get().getScene().getRoot().lookup("#messageComposer"))
+                        .setText("Pesan tersimpan yang harus dicoba ulang persis.");
+                button(stageRef.get().getScene().getRoot(), "Kirim pesan").fire();
+                return null;
+            });
+            assertTrue(peer.transientMessageUnknown.await(3, TimeUnit.SECONDS));
+            awaitFx(() -> messageViewIdle(stageRef.get(), "Kirim ulang pesan tersimpan")
+                            && containsText(stageRef.get().getScene().getRoot(), "Pesan belum dapat dipastikan."),
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Kirim ulang pesan tersimpan").fire();
+                return null;
+            });
+            assertTrue(peer.transientMessageBusy.await(3, TimeUnit.SECONDS));
+            awaitFx(() -> messageViewIdle(stageRef.get(), "Kirim ulang pesan tersimpan"),
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                TextArea composer = (TextArea) stageRef.get().getScene().getRoot().lookup("#messageComposer");
+                assertTrue(composer.isDisabled(), "the exact payload remains locked while the result is unknown");
+                assertEquals("Pesan tersimpan yang harus dicoba ulang persis.", composer.getText());
+                button(stageRef.get().getScene().getRoot(), "Kirim ulang pesan tersimpan").fire();
+                return null;
+            });
+            assertTrue(peer.transientMessageAccepted.await(3, TimeUnit.SECONDS));
+            assertEquals(3, peer.transientMessageOperationIds.size());
+            assertTrue(peer.transientMessageOperationIds.stream().distinct().count() == 1,
+                    "unknown and transient rejections must retry with the same operation ID");
+            assertEquals(3, peer.transientMessagePayloads.size());
+            assertTrue(peer.transientMessagePayloads.stream().distinct().count() == 1,
+                    "each retry must preserve the exact original message payload");
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(), "Pesan terkirim."), Duration.ofSeconds(5));
+            awaitFx(() -> messageViewIdle(stageRef.get(), "Kirim pesan"), Duration.ofSeconds(5));
+
+            peer.wrongFrameNextMessage.set(true);
+            fx(() -> {
+                ((TextArea) stageRef.get().getScene().getRoot().lookup("#messageComposer"))
+                        .setText("Pesan dengan respons frame yang tidak sesuai.");
+                button(stageRef.get().getScene().getRoot(), "Kirim pesan").fire();
+                return null;
+            });
+            assertTrue(peer.wrongFrameMessageReplySent.await(3, TimeUnit.SECONDS));
+            awaitFx(() -> messageViewIdle(stageRef.get(), "Kirim ulang pesan tersimpan")
+                            && containsText(stageRef.get().getScene().getRoot(), "Pesan belum dapat dipastikan."),
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Kirim ulang pesan tersimpan").fire();
+                return null;
+            });
+            assertTrue(peer.wrongFrameMessageRetryAccepted.await(3, TimeUnit.SECONDS));
+            assertEquals(peer.wrongFrameMessageOperationId.get(), peer.wrongFrameRetryOperationId.get(),
+                    "an I/O/protocol-frame failure must keep the original message operation ID");
+            assertEquals(peer.wrongFrameMessagePayload.get(), peer.wrongFrameRetryPayload.get(),
+                    "an I/O/protocol-frame failure must keep the original message payload");
+            awaitFx(() -> containsText(stageRef.get().getScene().getRoot(), "Pesan terkirim."), Duration.ofSeconds(5));
+
+            peer.orderStatus = "ACCEPTED";
+            peer.orderVersion.set(9);
+            peer.holdNextBudgetProposal.set(true);
+            fx(() -> {
+                controllerRef.get().showMyOrders();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Detail") != null, Duration.ofSeconds(5));
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Detail").fire();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Ajukan perubahan anggaran") != null,
+                    Duration.ofSeconds(5));
+            submitBudgetProposal(stageRef.get(), "65000");
+            assertTrue(peer.budgetProposalHeld.await(3, TimeUnit.SECONDS));
+            fx(() -> {
+                controllerRef.get().showNotifications();
+                return null;
+            });
+            peer.releaseBudgetProposal.countDown();
+            assertTrue(peer.budgetProposalReplySent.await(3, TimeUnit.SECONDS));
+            awaitFx(() -> "Notifikasi".equals(controllerRef.get().currentTitle())
+                            && containsText(stageRef.get().getScene().getRoot(), "Belum ada notifikasi")
+                            && !containsText(stageRef.get().getScene().getRoot(), "Perubahan anggaran"),
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                assertEquals("Notifikasi", controllerRef.get().currentTitle(),
+                        "a delayed budget failure must not replace a newer notification screen");
+                return null;
+            });
+            fx(() -> {
+                controllerRef.get().showMyOrders();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Detail") != null, Duration.ofSeconds(5));
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Detail").fire();
+                return null;
+            });
+            awaitFx(() -> button(stageRef.get().getScene().getRoot(), "Ulangi pengajuan tersimpan") != null,
+                    Duration.ofSeconds(5));
+            fx(() -> {
+                button(stageRef.get().getScene().getRoot(), "Ulangi pengajuan tersimpan").fire();
+                return null;
+            });
+            assertTrue(peer.budgetProposalRetryAccepted.await(3, TimeUnit.SECONDS));
+            assertEquals(peer.budgetOperationId.get(), peer.budgetRetryOperationId.get(),
+                    "a transient budget rejection must retain the operation ID for exact retry");
+            assertEquals(peer.budgetOperationPayload.get(), peer.budgetRetryPayload.get(),
+                    "a transient budget rejection must retain the exact request payload");
         } finally {
             fx(() -> {
                 if (controllerRef.get() != null) {
@@ -451,6 +606,21 @@ class MarketplaceDelayedResponseFxTest {
                 .findFirst().orElse(null);
     }
 
+    private static Button accessibleButton(Node root, String accessibleText) {
+        return root.lookupAll(".button").stream()
+                .filter(Button.class::isInstance)
+                .map(Button.class::cast)
+                .filter(candidate -> accessibleText.equals(candidate.getAccessibleText()))
+                .findFirst().orElse(null);
+    }
+
+    private static boolean messageViewIdle(Stage stage, String enabledButtonText) {
+        Node root = stage.getScene().getRoot();
+        Button action = button(root, enabledButtonText);
+        return action != null && !action.isDisabled()
+                && !containsText(root, "Memuat percakapan…") && !containsText(root, "Memuat pesan…");
+    }
+
     private static Button visibleRecoveryButton(Node root, String text) {
         Button candidate = button(root, text);
         if (candidate == null || !candidate.isVisible() || !candidate.isManaged()) {
@@ -496,6 +666,45 @@ class MarketplaceDelayedResponseFxTest {
         assertTrue(ImageIO.write(buffered, "png", destination.toFile()), "PNG writer should be available");
     }
 
+    private static void submitBudgetProposal(Stage owner, String amount) throws Exception {
+        CountDownLatch dialogHandled = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        fx(() -> {
+            PauseTransition pause = new PauseTransition(javafx.util.Duration.millis(250));
+            pause.setOnFinished(event -> {
+                try {
+                    Stage dialog = Window.getWindows().stream().filter(Stage.class::isInstance)
+                            .map(Stage.class::cast)
+                            .filter(candidate -> candidate != owner && candidate.isShowing()
+                                    && candidate.getOwner() == owner)
+                            .findFirst().orElseThrow();
+                    TextField input = dialog.getScene().getRoot().lookupAll(".text-field").stream()
+                            .filter(TextField.class::isInstance).map(TextField.class::cast)
+                            .findFirst().orElseThrow();
+                    input.setText(amount);
+                    Button confirm = dialog.getScene().getRoot().lookupAll(".button").stream()
+                            .filter(Button.class::isInstance).map(Button.class::cast)
+                            .filter(candidate -> "OK".equals(candidate.getText()))
+                            .findFirst().orElseThrow();
+                    confirm.fire();
+                } catch (Throwable problem) {
+                    failure.set(problem);
+                } finally {
+                    dialogHandled.countDown();
+                }
+            });
+            pause.play();
+            Button trigger = button(owner.getScene().getRoot(), "Ajukan perubahan anggaran");
+            assertTrue(trigger != null);
+            trigger.fire();
+            return null;
+        });
+        assertTrue(dialogHandled.await(5, TimeUnit.SECONDS), "the budget input dialog should be handled");
+        if (failure.get() != null) {
+            throw new AssertionError("could not submit the synthetic budget proposal", failure.get());
+        }
+    }
+
     private static final class LoopbackPeer implements AutoCloseable {
         private final ServerSocket listener;
         private final Thread worker;
@@ -507,9 +716,35 @@ class MarketplaceDelayedResponseFxTest {
         private final CountDownLatch releaseOrderDetail = new CountDownLatch(1);
         private final CountDownLatch orderDetailReplySent = new CountDownLatch(1);
         private final CountDownLatch conflictRefreshRead = new CountDownLatch(1);
+        private final CountDownLatch messageRejected = new CountDownLatch(1);
+        private final CountDownLatch messageAccepted = new CountDownLatch(1);
+        private final CountDownLatch transientMessageUnknown = new CountDownLatch(1);
+        private final CountDownLatch transientMessageBusy = new CountDownLatch(1);
+        private final CountDownLatch transientMessageAccepted = new CountDownLatch(1);
+        private final CountDownLatch wrongFrameMessageReplySent = new CountDownLatch(1);
+        private final CountDownLatch wrongFrameMessageRetryAccepted = new CountDownLatch(1);
+        private final java.util.concurrent.CopyOnWriteArrayList<String> transientMessageOperationIds =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final java.util.concurrent.CopyOnWriteArrayList<String> transientMessagePayloads =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final CountDownLatch budgetProposalHeld = new CountDownLatch(1);
+        private final CountDownLatch releaseBudgetProposal = new CountDownLatch(1);
+        private final CountDownLatch budgetProposalReplySent = new CountDownLatch(1);
+        private final CountDownLatch budgetProposalRetryAccepted = new CountDownLatch(1);
         private final AtomicInteger acceptedConnections = new AtomicInteger();
         private final AtomicInteger orderVersion = new AtomicInteger(2);
+        private final AtomicInteger transientMessageStep = new AtomicInteger(-1);
         private final AtomicReference<String> operationId = new AtomicReference<>();
+        private final AtomicReference<String> rejectedMessageOperationId = new AtomicReference<>();
+        private final AtomicReference<String> acceptedMessageOperationId = new AtomicReference<>();
+        private final AtomicReference<String> budgetOperationId = new AtomicReference<>();
+        private final AtomicReference<String> budgetRetryOperationId = new AtomicReference<>();
+        private final AtomicReference<String> budgetOperationPayload = new AtomicReference<>();
+        private final AtomicReference<String> budgetRetryPayload = new AtomicReference<>();
+        private final AtomicReference<String> wrongFrameMessageOperationId = new AtomicReference<>();
+        private final AtomicReference<String> wrongFrameMessagePayload = new AtomicReference<>();
+        private final AtomicReference<String> wrongFrameRetryOperationId = new AtomicReference<>();
+        private final AtomicReference<String> wrongFrameRetryPayload = new AtomicReference<>();
         private final AtomicBoolean holdNextOrderDetail = new AtomicBoolean();
         private final AtomicBoolean failNextOrderDetail = new AtomicBoolean();
         private final AtomicBoolean notFoundNextOrderDetail = new AtomicBoolean();
@@ -517,6 +752,9 @@ class MarketplaceDelayedResponseFxTest {
         private final AtomicBoolean orderDetailReleaseDeadlineExceeded = new AtomicBoolean();
         private final AtomicBoolean conflictNextTransition = new AtomicBoolean();
         private final AtomicBoolean expectConflictRefresh = new AtomicBoolean();
+        private final AtomicBoolean rejectNextMessage = new AtomicBoolean(true);
+        private final AtomicBoolean wrongFrameNextMessage = new AtomicBoolean();
+        private final AtomicBoolean holdNextBudgetProposal = new AtomicBoolean();
         private final AtomicLong orderDetailHeldAtNanos = new AtomicLong();
         private final AtomicLong orderDetailReplyDelayMillis = new AtomicLong();
         private volatile String orderStatus = "ACCEPTED";
@@ -589,6 +827,69 @@ class MarketplaceDelayedResponseFxTest {
                                         socket.getOutputStream());
                                 continue;
                             }
+                            if ("MESSAGE_SEND".equals(request.action())
+                                    && rejectNextMessage.compareAndSet(true, false)) {
+                                rejectedMessageOperationId.set(request.operationId());
+                                ProtocolEnvelope rejected = ProtocolEnvelope.failure(request.requestId(),
+                                        request.action(), new ProtocolError(ProtocolErrorCode.INVALID_TRANSITION,
+                                                "Synthetic definite chat rejection"));
+                                FrameCodec.write(new WireFrame(FrameType.JSON, rejected.toJsonBytes()),
+                                        socket.getOutputStream());
+                                messageRejected.countDown();
+                                continue;
+                            }
+                            if ("MESSAGE_SEND".equals(request.action()) && transientMessageStep.get() >= 0) {
+                                int step = transientMessageStep.getAndIncrement();
+                                if (step >= 0 && step < 2) {
+                                    transientMessageOperationIds.add(request.operationId());
+                                    transientMessagePayloads.add(request.payload().toString());
+                                    ProtocolErrorCode code = step == 0
+                                            ? ProtocolErrorCode.INTERNAL_ERROR : ProtocolErrorCode.SERVER_BUSY;
+                                    ProtocolEnvelope ambiguous = ProtocolEnvelope.failure(request.requestId(),
+                                            request.action(), new ProtocolError(code,
+                                                    "Synthetic ambiguous mutation reply"));
+                                    FrameCodec.write(new WireFrame(FrameType.JSON, ambiguous.toJsonBytes()),
+                                            socket.getOutputStream());
+                                    (step == 0 ? transientMessageUnknown : transientMessageBusy).countDown();
+                                    continue;
+                                }
+                                if (step == 2) {
+                                    transientMessageOperationIds.add(request.operationId());
+                                    transientMessagePayloads.add(request.payload().toString());
+                                }
+                            }
+                            if ("MESSAGE_SEND".equals(request.action())
+                                    && wrongFrameNextMessage.compareAndSet(true, false)) {
+                                wrongFrameMessageOperationId.set(request.operationId());
+                                wrongFrameMessagePayload.set(request.payload().toString());
+                                ProtocolEnvelope response = ProtocolEnvelope.success(request.requestId(),
+                                        request.action(), object());
+                                byte[] binaryPayload = FrameCodec.encodeBinaryPayload(response.toJsonBytes(),
+                                        new byte[] {1});
+                                FrameCodec.write(new WireFrame(FrameType.BINARY, binaryPayload),
+                                        socket.getOutputStream());
+                                wrongFrameMessageReplySent.countDown();
+                                continue;
+                            }
+                            if ("BUDGET_PROPOSE".equals(request.action())) {
+                                if (holdNextBudgetProposal.compareAndSet(true, false)) {
+                                    budgetOperationId.set(request.operationId());
+                                    budgetOperationPayload.set(request.payload().toString());
+                                    budgetProposalHeld.countDown();
+                                    if (!releaseBudgetProposal.await(5, TimeUnit.SECONDS)) {
+                                        throw new IOException("Timed out waiting to release synthetic budget reply");
+                                    }
+                                    ProtocolEnvelope busy = ProtocolEnvelope.failure(request.requestId(),
+                                            request.action(), new ProtocolError(ProtocolErrorCode.SERVER_BUSY,
+                                                    "Synthetic delayed budget precheck"));
+                                    FrameCodec.write(new WireFrame(FrameType.JSON, busy.toJsonBytes()),
+                                            socket.getOutputStream());
+                                    budgetProposalReplySent.countDown();
+                                    continue;
+                                }
+                                budgetRetryOperationId.set(request.operationId());
+                                budgetRetryPayload.set(request.payload().toString());
+                            }
                             JsonObject payload = response(request);
                             FrameCodec.write(new WireFrame(FrameType.JSON,
                                     ProtocolEnvelope.success(request.requestId(), request.action(), payload).toJsonBytes()),
@@ -598,6 +899,20 @@ class MarketplaceDelayedResponseFxTest {
                                 orderDetailReplyDelayMillis.set(TimeUnit.NANOSECONDS.toMillis(
                                         System.nanoTime() - orderDetailHeldAtNanos.get()));
                                 orderDetailReplySent.countDown();
+                            }
+                            if ("MESSAGE_SEND".equals(request.action())) {
+                                acceptedMessageOperationId.set(request.operationId());
+                                messageAccepted.countDown();
+                                if (transientMessageStep.get() == 3) transientMessageAccepted.countDown();
+                                if (wrongFrameMessageOperationId.get() != null
+                                        && wrongFrameMessageOperationId.get().equals(request.operationId())) {
+                                    wrongFrameRetryOperationId.set(request.operationId());
+                                    wrongFrameRetryPayload.set(request.payload().toString());
+                                    wrongFrameMessageRetryAccepted.countDown();
+                                }
+                            }
+                            if ("BUDGET_PROPOSE".equals(request.action())) {
+                                budgetProposalRetryAccepted.countDown();
                             }
                         }
                     }
@@ -618,6 +933,11 @@ class MarketplaceDelayedResponseFxTest {
                 case "LOGIN", "PROFILE_GET" -> profilePayload();
                 case "ORDER_LIST", "MY_ORDERS" -> orderPage(request.action());
                 case "ORDER_GET" -> orderDetailPayload();
+                case "BUDGET_GET" -> budgetInfoPayload();
+                case "BUDGET_PROPOSE" -> object();
+                case "MESSAGE_LIST" -> messagePage(request);
+                case "NOTIFICATION_LIST" -> notificationPage(request);
+                case "MESSAGE_SEND" -> object();
                 case "ORDER_TRANSITION" -> commitAndDelay(request);
                 case "OPERATION_STATUS" -> committedStatus(request);
                 default -> throw new IllegalArgumentException("Unexpected test request action: " + request.action());
@@ -653,6 +973,34 @@ class MarketplaceDelayedResponseFxTest {
             profile.addProperty("displayName", "Rani Runner");
             JsonObject wrapper = object();
             wrapper.add("profile", profile);
+            return wrapper;
+        }
+
+        private JsonObject budgetInfoPayload() {
+            JsonObject wrapper = object();
+            wrapper.addProperty("orderId", ORDER_ID.toString());
+            wrapper.addProperty("budgetMinor", 50_000);
+            wrapper.addProperty("feeMinor", 3_000);
+            return wrapper;
+        }
+
+        private JsonObject messagePage(ProtocolEnvelope request) {
+            JsonObject wrapper = object();
+            wrapper.add("messages", new JsonArray());
+            wrapper.addProperty("page", request.payload().get("page").getAsInt());
+            wrapper.addProperty("pageSize", request.payload().get("pageSize").getAsInt());
+            wrapper.addProperty("totalItems", 0);
+            wrapper.addProperty("hasMore", false);
+            return wrapper;
+        }
+
+        private JsonObject notificationPage(ProtocolEnvelope request) {
+            JsonObject wrapper = object();
+            wrapper.add("notifications", new JsonArray());
+            wrapper.addProperty("page", request.payload().get("page").getAsInt());
+            wrapper.addProperty("pageSize", request.payload().get("pageSize").getAsInt());
+            wrapper.addProperty("totalItems", 0);
+            wrapper.addProperty("hasMore", false);
             return wrapper;
         }
 
@@ -749,6 +1097,7 @@ class MarketplaceDelayedResponseFxTest {
         public void close() throws Exception {
             closed = true;
             releaseTransition.countDown();
+            releaseBudgetProposal.countDown();
             listener.close();
             if (clientSocket != null) {
                 clientSocket.close();

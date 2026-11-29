@@ -46,7 +46,7 @@ public final class TcpClient implements AutoCloseable {
 
     private final Socket socket;
     private final TcpClientConfig config;
-    private final Consumer<ProtocolEnvelope> eventHandler;
+    private volatile Consumer<ProtocolEnvelope> eventHandler;
     private final Thread reader;
     private final Thread writer;
     private final Thread eventThread;
@@ -200,6 +200,34 @@ public final class TcpClient implements AutoCloseable {
         return send(action, operationId, payload, config.requestTimeout());
     }
 
+    /** Sends a bounded binary request; the successful response is the ordinary JSON envelope. */
+    public CompletableFuture<ProtocolEnvelope> requestBinary(
+            String action, String operationId, JsonObject payload, byte[] content) {
+        if (!ready.get() || closed.get()) {
+            return CompletableFuture.failedFuture(new IOException("TCP client is not ready"));
+        }
+        if ("HELLO".equals(action)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("HELLO is transport-managed"));
+        }
+        return send(action, operationId, payload, FrameType.BINARY, content, config.requestTimeout());
+    }
+
+    /** Sends a JSON request and preserves the server response frame type for binary downloads. */
+    public CompletableFuture<ResponseFrame> requestResponseFrame(String action, JsonObject payload) {
+        if (!ready.get() || closed.get()) {
+            return CompletableFuture.failedFuture(new IOException("TCP client is not ready"));
+        }
+        if ("HELLO".equals(action)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("HELLO is transport-managed"));
+        }
+        return sendFrame(action, null, payload, FrameType.JSON, null, config.requestTimeout());
+    }
+
+    /** Replaces the event callback; it always runs on this client's bounded event thread. */
+    public void setEventHandler(Consumer<ProtocolEnvelope> handler) {
+        eventHandler = Objects.requireNonNull(handler, "handler");
+    }
+
     public boolean isConnected() {
         return ready.get() && !closed.get() && socket.isConnected() && !socket.isClosed();
     }
@@ -236,6 +264,22 @@ public final class TcpClient implements AutoCloseable {
 
     private CompletableFuture<ProtocolEnvelope> send(String action, String operationId, JsonObject payload,
             Duration timeout) {
+        return send(action, operationId, payload, FrameType.JSON, null, timeout);
+    }
+
+    private CompletableFuture<ProtocolEnvelope> send(String action, String operationId, JsonObject payload,
+            FrameType frameType, byte[] binaryContent, Duration timeout) {
+        return sendFrame(action, operationId, payload, frameType, binaryContent, timeout)
+                .thenApply(response -> {
+                    if (response.frameType() != FrameType.JSON) {
+                        throw new CompletionException(new IOException("Expected a JSON response frame"));
+                    }
+                    return response.envelope();
+                });
+    }
+
+    private CompletableFuture<ResponseFrame> sendFrame(String action, String operationId, JsonObject payload,
+            FrameType frameType, byte[] binaryContent, Duration timeout) {
         if (!pendingSlots.tryAcquire()) {
             return CompletableFuture.failedFuture(new RejectedExecutionException("Pending request capacity reached"));
         }
@@ -260,15 +304,18 @@ public final class TcpClient implements AutoCloseable {
             pendingRequest.timeout.cancel(false);
         }
 
-        final byte[] json;
+        final byte[] framePayload;
         try {
-            json = request.toJsonBytes();
+            byte[] metadata = request.toJsonBytes();
+            framePayload = frameType == FrameType.JSON
+                    ? metadata : FrameCodec.encodeBinaryPayload(metadata, Objects.requireNonNull(binaryContent,
+                            "binaryContent"));
         } catch (IOException exception) {
             removePending(request.requestId(), pendingRequest);
             pendingRequest.future.completeExceptionally(exception);
             return pendingRequest.future;
         }
-        OutboundFrame frame = new OutboundFrame(json);
+        OutboundFrame frame = new OutboundFrame(frameType, framePayload);
         synchronized (outboundLock) {
             if (closed.get() || outbound.size() >= config.maxOutboundMessages()
                     || queuedBytes.get() + frame.wireBytes() > config.maxOutboundBytes()) {
@@ -365,17 +412,25 @@ public final class TcpClient implements AutoCloseable {
                 if (frame == null) {
                     break;
                 }
-                if (frame.type() != FrameType.JSON) {
-                    throw new IOException("Unexpected binary frame on the TCP client");
+                ProtocolEnvelope envelope;
+                byte[] binaryContent = null;
+                if (frame.type() == FrameType.JSON) {
+                    envelope = ProtocolEnvelope.fromJsonBytes(frame.payload());
+                } else {
+                    FrameCodec.BinaryPayload binary = FrameCodec.decodeBinaryPayload(frame);
+                    envelope = ProtocolEnvelope.fromJsonBytes(binary.metadata());
+                    binaryContent = binary.content();
                 }
-                ProtocolEnvelope envelope = ProtocolEnvelope.fromJsonBytes(frame.payload());
                 lastServerActivityNanos.set(System.nanoTime());
                 if (envelope.type() == MessageType.EVENT) {
+                    if (frame.type() != FrameType.JSON) {
+                        throw new IOException("Events must use JSON frames");
+                    }
                     if (!events.offer(envelope)) {
                         throw new IOException("Event queue capacity reached");
                     }
                 } else if (envelope.type() == MessageType.RESPONSE) {
-                    completeResponse(envelope);
+                    completeResponse(envelope, frame.type(), binaryContent);
                 } else {
                     throw new IOException("Server sent a request to the TCP client");
                 }
@@ -405,7 +460,8 @@ public final class TcpClient implements AutoCloseable {
         }
     }
 
-    private void completeResponse(ProtocolEnvelope response) throws IOException {
+    private void completeResponse(ProtocolEnvelope response, FrameType frameType, byte[] binaryContent)
+            throws IOException {
         PendingRequest request = pending.get(response.requestId());
         if (request == null) {
             if (expired.remove(response.requestId()) != null) {
@@ -417,7 +473,7 @@ public final class TcpClient implements AutoCloseable {
             throw new IOException("Server response action does not match its request");
         }
         if (removePending(response.requestId(), request)) {
-            request.future.complete(response);
+            request.future.complete(new ResponseFrame(response, frameType, binaryContent));
         }
     }
 
@@ -427,9 +483,6 @@ public final class TcpClient implements AutoCloseable {
                 OutboundFrame frame = outbound.take();
                 if (frame.poison()) {
                     break;
-                }
-                synchronized (outboundLock) {
-                    queuedBytes.updateAndGet(value -> Math.max(0, value - frame.wireBytes()));
                 }
                 ScheduledFuture<?> timeout;
                 try {
@@ -445,9 +498,12 @@ public final class TcpClient implements AutoCloseable {
                     break;
                 }
                 try {
-                    FrameCodec.write(new WireFrame(FrameType.JSON, frame.json()), output);
+                    FrameCodec.write(new WireFrame(frame.type(), frame.payload()), output);
                 } finally {
                     timeout.cancel(false);
+                    synchronized (outboundLock) {
+                        queuedBytes.updateAndGet(value -> Math.max(0, value - frame.wireBytes()));
+                    }
                 }
             }
         } catch (IOException | InterruptedException exception) {
@@ -615,7 +671,7 @@ public final class TcpClient implements AutoCloseable {
 
     private static final class PendingRequest {
         private final String action;
-        private final CompletableFuture<ProtocolEnvelope> future = new CompletableFuture<>();
+        private final CompletableFuture<ResponseFrame> future = new CompletableFuture<>();
         private volatile ScheduledFuture<?> timeout;
 
         private PendingRequest(String action) {
@@ -623,13 +679,30 @@ public final class TcpClient implements AutoCloseable {
         }
     }
 
-    private record OutboundFrame(byte[] json, boolean poison) {
-        private OutboundFrame(byte[] json) {
-            this(json.clone(), false);
+    public record ResponseFrame(ProtocolEnvelope envelope, FrameType frameType, byte[] binaryContent) {
+        public ResponseFrame {
+            Objects.requireNonNull(envelope, "envelope");
+            Objects.requireNonNull(frameType, "frameType");
+            binaryContent = binaryContent == null ? null : binaryContent.clone();
+        }
+
+        @Override
+        public byte[] binaryContent() {
+            return binaryContent == null ? null : binaryContent.clone();
+        }
+    }
+
+    private record OutboundFrame(FrameType type, byte[] payload, boolean poison) {
+        private OutboundFrame(FrameType type, byte[] payload) {
+            this(type, payload.clone(), false);
+        }
+
+        private static OutboundFrame poisonPill() {
+            return new OutboundFrame(FrameType.JSON, new byte[0], true);
         }
 
         private int wireBytes() {
-            return Integer.BYTES + 1 + json.length;
+            return poison ? 0 : Integer.BYTES + 1 + payload.length;
         }
     }
 

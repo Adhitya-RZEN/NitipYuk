@@ -9,6 +9,7 @@ import id.nitipyuk.shared.protocol.ProtocolEnvelope;
 import id.nitipyuk.shared.protocol.ProtocolError;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import id.nitipyuk.shared.protocol.WireFrame;
+import id.nitipyuk.shared.protocol.P1Actions;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -31,6 +32,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiPredicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -51,6 +53,7 @@ public final class TcpServer implements AutoCloseable {
     private final Object lifecycleLock = new Object();
     private volatile ServerSocket listener;
     private volatile Thread acceptThread;
+    private volatile BiPredicate<UUID, UUID> eventSessionValidator = (connectionId, generation) -> false;
 
     public TcpServer(TcpServerConfig config, Set<String> allowedActions, TcpRequestHandler requestHandler) {
         this.config = Objects.requireNonNull(config, "config");
@@ -105,6 +108,28 @@ public final class TcpServer implements AutoCloseable {
 
     public int activeSessionCount() {
         return sessions.size();
+    }
+
+    /** Installs the authentication-generation check used when a queued private event reaches the writer. */
+    public void setEventSessionValidator(BiPredicate<UUID, UUID> validator) {
+        eventSessionValidator = Objects.requireNonNull(validator, "validator");
+    }
+
+    /** Enqueues an event for a specific authentication generation, rejecting stale login generations. */
+    public boolean publishEvent(UUID connectionId, UUID generation, ProtocolEnvelope event) {
+        Objects.requireNonNull(connectionId, "connectionId");
+        Objects.requireNonNull(generation, "generation");
+        Objects.requireNonNull(event, "event");
+        if (event.type() != MessageType.EVENT || !eventSessionValidator.test(connectionId, generation)) {
+            return false;
+        }
+        String targetId = connectionId.toString();
+        for (Session session : sessions) {
+            if (session.id.equals(targetId)) {
+                return session.enqueue(event, generation);
+            }
+        }
+        return false;
     }
 
     private void acceptLoop() {
@@ -289,11 +314,12 @@ public final class TcpServer implements AutoCloseable {
                     if (frame == null) {
                         break;
                     }
-                    if (frame.type() != FrameType.JSON) {
-                        throw new IOException("Unexpected binary frame before binary actions are enabled");
+                    if (frame.type() == FrameType.JSON) {
+                        processRequest(ProtocolEnvelope.fromJsonBytes(frame.payload()), null);
+                    } else {
+                        FrameCodec.BinaryPayload binary = FrameCodec.decodeBinaryPayload(frame);
+                        processRequest(ProtocolEnvelope.fromJsonBytes(binary.metadata()), binary.content());
                     }
-                    ProtocolEnvelope envelope = ProtocolEnvelope.fromJsonBytes(frame.payload());
-                    processRequest(envelope);
                 }
             } catch (IOException | RuntimeException exception) {
                 if (!sessionClosed.get()) {
@@ -310,12 +336,16 @@ public final class TcpServer implements AutoCloseable {
         }
 
         private void processRequest(ProtocolEnvelope request) throws IOException {
+            processRequest(request, null);
+        }
+
+        private void processRequest(ProtocolEnvelope request, byte[] binaryContent) throws IOException {
             if (request.type() != MessageType.REQUEST) {
                 throw new IOException("Client messages must be requests");
             }
             String action = request.action();
             if (!helloComplete) {
-                if (!"HELLO".equals(action)) {
+                if (binaryContent != null || !"HELLO".equals(action)) {
                     respondFailure(request, ProtocolErrorCode.INVALID_REQUEST, "HELLO is required first.", true);
                     return;
                 }
@@ -334,7 +364,13 @@ public final class TcpServer implements AutoCloseable {
                 return;
             }
 
-            if ("HELLO".equals(action)) {
+            if (binaryContent != null && !P1Actions.ATTACHMENT_UPLOAD.equals(action)) {
+                respondFailure(request, ProtocolErrorCode.INVALID_REQUEST,
+                        "Binary frame is not valid for this action.", false);
+            } else if (binaryContent == null && P1Actions.ATTACHMENT_UPLOAD.equals(action)) {
+                respondFailure(request, ProtocolErrorCode.INVALID_REQUEST,
+                        "Receipt upload requires a binary frame.", false);
+            } else if ("HELLO".equals(action)) {
                 respondFailure(request, ProtocolErrorCode.INVALID_REQUEST, "HELLO has already completed.", false);
             } else if ("PING".equals(action)) {
                 if (request.operationId() != null || !request.payload().isEmpty()) {
@@ -347,18 +383,24 @@ public final class TcpServer implements AutoCloseable {
             } else if (!allowedActions.contains(action)) {
                 respondFailure(request, ProtocolErrorCode.INVALID_REQUEST, "Action is not enabled.", false);
             } else {
-                dispatchRequest(request);
+                dispatchRequest(request, binaryContent);
             }
         }
 
-        private void dispatchRequest(ProtocolEnvelope request) {
+        private void dispatchRequest(ProtocolEnvelope request, byte[] binaryContent) {
             if (sessionClosed.get()) {
                 return;
             }
             try {
-                JsonObject result = Objects.requireNonNull(requestHandler.handle(id, request),
+                TcpRequestResult result = Objects.requireNonNull(requestHandler.handleFrame(id, request, binaryContent),
                         "Request handler returned null");
-                enqueue(ProtocolEnvelope.success(request.requestId(), request.action(), result));
+                ProtocolEnvelope response = ProtocolEnvelope.success(
+                        request.requestId(), request.action(), result.payload());
+                if (result.binaryContent() == null) {
+                    enqueue(response);
+                } else {
+                    enqueueBinary(response, result.binaryContent());
+                }
             } catch (TcpRequestException rejection) {
                 enqueue(ProtocolEnvelope.failure(request.requestId(), request.action(), rejection.error()));
             } catch (Exception exception) {
@@ -382,7 +424,36 @@ public final class TcpServer implements AutoCloseable {
                 close();
                 return false;
             }
-            OutboundFrame frame = new OutboundFrame(json);
+            return enqueue(FrameType.JSON, json, null);
+        }
+
+        private boolean enqueue(ProtocolEnvelope event, UUID expectedGeneration) {
+            if (event.type() != MessageType.EVENT || expectedGeneration == null) {
+                return false;
+            }
+            final byte[] json;
+            try {
+                json = event.toJsonBytes();
+            } catch (IOException exception) {
+                close();
+                return false;
+            }
+            return enqueue(FrameType.JSON, json, expectedGeneration);
+        }
+
+        private boolean enqueueBinary(ProtocolEnvelope envelope, byte[] content) {
+            final byte[] payload;
+            try {
+                payload = FrameCodec.encodeBinaryPayload(envelope.toJsonBytes(), content);
+            } catch (IOException exception) {
+                close();
+                return false;
+            }
+            return enqueue(FrameType.BINARY, payload, null);
+        }
+
+        private boolean enqueue(FrameType type, byte[] payload, UUID expectedGeneration) {
+            OutboundFrame frame = new OutboundFrame(type, payload, expectedGeneration);
             synchronized (outboundLock) {
                 if (sessionClosed.get() || outbound.size() >= config.maxOutboundMessages()
                         || queuedBytes.get() + frame.wireBytes() > config.maxOutboundBytes()) {
@@ -399,6 +470,12 @@ public final class TcpServer implements AutoCloseable {
             return true;
         }
 
+        private void releaseOutboundBytes(long bytes) {
+            synchronized (outboundLock) {
+                queuedBytes.updateAndGet(value -> Math.max(0, value - bytes));
+            }
+        }
+
         private void writeLoop() {
             writerThread = Thread.currentThread();
             try (OutputStream output = socket.getOutputStream()) {
@@ -407,15 +484,21 @@ public final class TcpServer implements AutoCloseable {
                     if (frame.poison()) {
                         break;
                     }
-                    synchronized (outboundLock) {
-                        queuedBytes.updateAndGet(value -> Math.max(0, value - frame.wireBytes()));
+                    if (frame.expectedGeneration() != null
+                            && !eventSessionValidator.test(UUID.fromString(id), frame.expectedGeneration())) {
+                        releaseOutboundBytes(frame.wireBytes());
+                        continue;
                     }
-                    ScheduledFuture<?> timeout = deadlines.schedule(this::close,
-                            config.maxWriteDuration().toMillis(), TimeUnit.MILLISECONDS);
+                    ScheduledFuture<?> timeout = null;
                     try {
-                        FrameCodec.write(new WireFrame(FrameType.JSON, frame.json()), output);
+                        timeout = deadlines.schedule(this::close,
+                                config.maxWriteDuration().toMillis(), TimeUnit.MILLISECONDS);
+                        FrameCodec.write(new WireFrame(frame.type(), frame.payload()), output);
                     } finally {
-                        timeout.cancel(false);
+                        if (timeout != null) {
+                            timeout.cancel(false);
+                        }
+                        releaseOutboundBytes(frame.wireBytes());
                     }
                     if (closeAfterFlush.get() && outbound.isEmpty()) {
                         break;
@@ -508,17 +591,17 @@ public final class TcpServer implements AutoCloseable {
         }
     }
 
-    private record OutboundFrame(byte[] json, boolean poison) {
-        private OutboundFrame(byte[] json) {
-            this(json.clone(), false);
+    private record OutboundFrame(FrameType type, byte[] payload, UUID expectedGeneration, boolean poison) {
+        private OutboundFrame(FrameType type, byte[] payload, UUID expectedGeneration) {
+            this(type, payload.clone(), expectedGeneration, false);
         }
 
         private static OutboundFrame poisonPill() {
-            return new OutboundFrame(new byte[0], true);
+            return new OutboundFrame(FrameType.JSON, new byte[0], null, true);
         }
 
         private int wireBytes() {
-            return Integer.BYTES + 1 + json.length;
+            return poison ? 0 : Integer.BYTES + 1 + payload.length;
         }
     }
 }

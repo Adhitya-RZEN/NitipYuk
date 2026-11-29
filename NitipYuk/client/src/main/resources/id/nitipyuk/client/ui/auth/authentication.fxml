@@ -50,6 +50,9 @@
                                     <TextField fx:id="serverPort" text="5050" accessibleText="Port"
                                                styleClass="auth-input"/>
                                 </VBox>
+                                <Button fx:id="discoverButton" text="Cari server di jaringan privat" onAction="#discoverServers"
+                                        maxWidth="Infinity" styleClass="button-outline" accessibleText="Cari server lokal untuk mengisi alamat dan port"/>
+                                <VBox fx:id="discoveryCandidates" spacing="8" maxWidth="Infinity" styleClass="discovery-candidates"/>
                                 <Button fx:id="connectButton" text="Hubungkan" onAction="#connect"
                                         maxWidth="Infinity" styleClass="button-primary"/>
                             </VBox>
@@ -121,6 +124,10 @@
                             <Button fx:id="exploreNav" text="Jelajahi" onAction="#openExplore"
                                     maxWidth="Infinity" styleClass="nav-item"/>
                             <Button fx:id="myOrdersNav" text="Pesanan Saya" onAction="#openMyOrders"
+                                    maxWidth="Infinity" styleClass="nav-item"/>
+                            <Button fx:id="messagesNav" text="Pesan" onAction="#openMessages"
+                                    maxWidth="Infinity" styleClass="nav-item"/>
+                            <Button fx:id="notificationsNav" text="Notifikasi" onAction="#openNotifications"
                                     maxWidth="Infinity" styleClass="nav-item"/>
                             <Button fx:id="profileNav" text="Profil" onAction="#openProfile"
                                     maxWidth="Infinity" styleClass="nav-item"/>

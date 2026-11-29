@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.List;
 import java.util.UUID;
 
 /** Bounded, in-memory sessions bound to sockets; reconnects require fresh authentication. */
@@ -38,7 +39,7 @@ public final class SessionRegistry {
         if (!byConnection.containsKey(connectionId) && byConnection.size() >= maximumSessions) {
             throw new CapacityExceededException("The active session limit has been reached");
         }
-        Session session = new Session(connectionId, actorId, clock.instant().plus(lifetime));
+        Session session = new Session(connectionId, actorId, clock.instant().plus(lifetime), UUID.randomUUID());
         byConnection.put(connectionId, session);
         return session;
     }
@@ -69,6 +70,29 @@ public final class SessionRegistry {
         Objects.requireNonNull(connectionId, "connectionId");
         purgeExpired(clock.instant());
         return Optional.ofNullable(byConnection.get(connectionId));
+    }
+
+    /** Returns the current authentication generation for guarding a queued private event. */
+    public synchronized boolean isCurrent(UUID connectionId, UUID generation) {
+        Objects.requireNonNull(connectionId, "connectionId");
+        Objects.requireNonNull(generation, "generation");
+        purgeExpired(clock.instant());
+        Session session = byConnection.get(connectionId);
+        return session != null && session.generation().equals(generation);
+    }
+
+    /** Snapshot of authenticated sockets for one actor; callers must not retain it across requests. */
+    public synchronized Set<Session> sessionsForActor(UUID actorId) {
+        Objects.requireNonNull(actorId, "actorId");
+        purgeExpired(clock.instant());
+        return byConnection.values().stream().filter(session -> session.actorId().equals(actorId))
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    /** Bounded snapshot for generic authenticated hints; contains at most the configured session count. */
+    public synchronized List<Session> authenticatedSessions() {
+        purgeExpired(clock.instant());
+        return List.copyOf(byConnection.values());
     }
 
     public synchronized boolean revoke(UUID connectionId) {

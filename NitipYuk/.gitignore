@@ -18,6 +18,7 @@
 /data/
 /logs/
 /evidence/
+/client/evidence/
 /dist/
 .env
 .env.*
