@@ -20,7 +20,7 @@ This is an implementation map for the current code, not a claim about individual
 3. Run the M4 opt-in JavaFX test with the isolated loopback server settings in `TESTING.md` to show the production requester, runner and observer Stages through SQLite. Its file chooser is injected for deterministic automation; the Stage, controller, TCP service and server are production code.
 4. Run `MarketplaceDelayedResponseFxTest` separately to demonstrate scripted-peer UI recovery. It is client behavior evidence, not backend integration evidence.
 
-The production JavaFX discovery-candidate selection screen has not yet been exercised in a Stage run. The supported private-LAN discovery criterion, normal-LAN push latency workload, usability study, hosted CI, packaging, and active-JDBC shutdown case are not claimed as passed; see `TESTING.md` and `ROADMAP.md`.
+The production JavaFX discovery-candidate selection screen has been exercised in a Stage run using a nonce-matched loopback UDP responder. The candidate was copied to the manual endpoint fields and TCP connection remained an explicit action; this does not demonstrate supported private-LAN discovery. The normal-LAN push latency workload, usability study, and hosted CI remain NOT RUN. Active-JDBC shutdown during a real SQLite write passed the targeted bounded-close and consistency test. Packaging/clean-device checks belong to WP-11 and have not started; see `TESTING.md` and `ROADMAP.md`.
 
 ## Walkthrough questions
 

@@ -14,11 +14,24 @@ import javafx.stage.Stage;
 public final class AuthenticationApplication extends Application {
     private AuthenticationController controller;
     private AuthenticationCapture capture;
+    private AuthenticationController.DiscoveryLookup discoveryLookup;
+
+    void setDiscoveryLookup(AuthenticationController.DiscoveryLookup discoveryLookup) {
+        this.discoveryLookup = discoveryLookup;
+    }
 
     @Override
     public void start(Stage stage) throws IOException {
         BrandFonts.load();
         FXMLLoader loader = new FXMLLoader(AuthenticationApplication.class.getResource("authentication.fxml"));
+        if (discoveryLookup != null) {
+            loader.setControllerFactory(type -> {
+                if (type == AuthenticationController.class) {
+                    return new AuthenticationController(discoveryLookup);
+                }
+                throw new IllegalStateException("Unexpected JavaFX controller: " + type.getName());
+            });
+        }
         Scene scene = new Scene(loader.load());
         controller = loader.getController();
         controller.setOwnerWindow(stage);

@@ -124,6 +124,59 @@ class OrderExpiryWorkerTest {
         }
     }
 
+    @Test
+    void closeDuringActiveJdbcWriteReturnsBoundedlyAndLeavesWorkerAndDatabaseConsistent() throws Exception {
+        Clock clock = Clock.fixed(Instant.ofEpochMilli(FIXED_NOW), ZoneId.of("UTC"));
+        SqliteDatabase database = new SqliteDatabase(temporaryDirectory.resolve("expiry-worker-active-jdbc.sqlite"));
+        WriteCoordinator writes = new WriteCoordinator(database);
+        UserAccountRepository accounts = new UserAccountRepository(database, writes);
+        PasswordHash passwordHash = new PasswordHasher().hash("synthetic-expiry-active-jdbc-password".toCharArray());
+        UUID requesterId = UUID.randomUUID();
+        accounts.create(requesterId, "expiry.active.jdbc", "Synthetic Active JDBC",
+                passwordHash, clock.instant());
+        List<UUID> orderIds = seedDueOrders(database, writes, requesterId);
+
+        OrderExpiryWorker worker = new OrderExpiryWorker(
+                new OrderService(database, writes, new IdempotencyStore(writes, clock), clock));
+        try (Connection blocker = database.openConnection()) {
+            blocker.setAutoCommit(false);
+            try (PreparedStatement statement = blocker.prepareStatement("UPDATE orders SET notes = ? WHERE id = ?")) {
+                statement.setString(1, "Synthetic lock held for shutdown test");
+                statement.setString(2, orderIds.getFirst().toString());
+                assertEquals(1, statement.executeUpdate(), "the second connection should hold SQLite's writer lock");
+            }
+
+            worker.start();
+            await(OrderExpiryWorkerTest::expiryWorkerIsExecutingJdbcWrite, Duration.ofSeconds(4));
+            long closeStarted = System.nanoTime();
+            worker.close();
+            long closeMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - closeStarted);
+            assertTrue(closeMillis < 3_000,
+                    "close has a bounded wait even while the scheduled task is inside a SQLite JDBC write");
+
+            blocker.rollback();
+            await(() -> !hasLiveWorkerThread(), Duration.ofSeconds(4));
+        } finally {
+            worker.close();
+        }
+
+        int expired = count(database, "SELECT COUNT(*) FROM orders WHERE status = 'EXPIRED'");
+        int open = count(database, "SELECT COUNT(*) FROM orders WHERE status = 'OPEN'");
+        assertTrue(expired == 0 || expired == 200,
+                "shutdown may cancel the active batch or let that one atomic batch finish, but cannot partially expire it");
+        assertEquals(DUE_ORDER_COUNT, open + expired);
+        assertEquals(DUE_ORDER_COUNT + expired, count(database, "SELECT COUNT(*) FROM order_status_history"));
+        assertEquals(0, count(database, """
+                SELECT COUNT(*) FROM orders o
+                WHERE (o.status = 'OPEN' AND (o.version <> 1 OR
+                        (SELECT COUNT(*) FROM order_status_history h WHERE h.order_id = o.id) <> 1))
+                   OR (o.status = 'EXPIRED' AND (o.version <> 2 OR
+                        (SELECT COUNT(*) FROM order_status_history h WHERE h.order_id = o.id) <> 2))
+                   OR o.status NOT IN ('OPEN', 'EXPIRED')
+                """));
+        assertFalse(hasLiveWorkerThread(), "the active JDBC task must terminate after the bounded SQLite wait releases");
+    }
+
     private static List<UUID> seedDueOrders(SqliteDatabase database, WriteCoordinator writes, UUID requesterId)
             throws SQLException {
         List<UUID> ids = new ArrayList<>(DUE_ORDER_COUNT);
@@ -245,6 +298,16 @@ class OrderExpiryWorkerTest {
                 .flatMap(entry -> java.util.Arrays.stream(entry.getValue()))
                 .anyMatch(frame -> frame.getMethodName().equals("acquireInterruptibly")
                         || frame.getMethodName().equals("lockInterruptibly"));
+    }
+
+    private static boolean expiryWorkerIsExecutingJdbcWrite() {
+        return Thread.getAllStackTraces().entrySet().stream()
+                .filter(entry -> entry.getKey().isAlive()
+                        && entry.getKey().getName().equals("nitipyuk-order-expiry"))
+                .flatMap(entry -> java.util.Arrays.stream(entry.getValue()))
+                .anyMatch(frame -> frame.getClassName().startsWith("org.sqlite.")
+                        && (frame.getMethodName().equals("executeUpdate")
+                                || frame.getMethodName().equals("executeLargeUpdate")));
     }
 
     @FunctionalInterface

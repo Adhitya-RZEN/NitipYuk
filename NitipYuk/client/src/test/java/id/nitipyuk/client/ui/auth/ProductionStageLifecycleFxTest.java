@@ -1,5 +1,8 @@
 package id.nitipyuk.client.ui.auth;
 
+import id.nitipyuk.client.discovery.UdpDiscoveryClient;
+import id.nitipyuk.shared.discovery.DiscoveryProtocol;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,10 +11,15 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -22,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.scene.Node;
@@ -31,11 +40,13 @@ import javafx.scene.SnapshotParameters;
 import javafx.scene.control.Button;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.DialogPane;
+import javafx.scene.control.Label;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.VBox;
 import javafx.scene.image.PixelFormat;
 import javafx.scene.image.WritableImage;
 import javafx.scene.transform.Scale;
@@ -92,7 +103,14 @@ class ProductionStageLifecycleFxTest {
             assertTrue(fx(() -> ((TextField) lookup(requester.stage(), "#title")).getText()
                     .equals("Bekal kuliah di Kantin Utara")));
             captureNamed(requester, "edit-order-wide.png");
-            clickText(requester.stage(), "Kembali");
+            String updatedDetails = "Nasi ayam dan air mineral untuk waktu istirahat siang (diperbarui).";
+            setTextArea(requester.stage(), "#details", updatedDetails);
+            clickText(requester.stage(), "Simpan perubahan");
+            await(() -> visibleText(requester.stage(), updatedDetails),
+                    Duration.ofSeconds(15), requester.stage());
+            assertTrue(visibleText(requester.stage(), "Perubahan titipan tersimpan."),
+                    "the requester should receive a successful edit result after the server commit");
+            captureNamed(requester, "edit-order-saved-wide.png");
 
             clickById(observer.stage(), "#exploreNav");
             await(() -> visibleButton(observer.stage(), "Detail") != null,
@@ -100,6 +118,8 @@ class ProductionStageLifecycleFxTest {
             clickText(observer.stage(), "Detail");
             await(() -> visibleText(observer.stage(), "Bekal kuliah di Kantin Utara"),
                     Duration.ofSeconds(10), observer.stage());
+            assertTrue(visibleText(observer.stage(), updatedDetails),
+                    "a separate production session should read the committed edit from the server");
             assertFalse(visibleText(observer.stage(), PRIVATE_ADDRESS),
                     "a nonparticipant must not see the private delivery address");
             captureNamed(observer, "observer-public-detail-compact.png");
@@ -180,9 +200,11 @@ class ProductionStageLifecycleFxTest {
             });
 
             clickText(requester.stage(), "Lihat riwayat");
-            await(() -> visibleEntryCount(requester.stage()) == 6,
+            await(() -> visibleEntryCount(requester.stage()) == 7,
                     Duration.ofSeconds(10), requester.stage());
             captureNamed(requester, "order-history-wide.png");
+            assertTrue(visibleText(requester.stage(), "Detail titipan diperbarui."),
+                    "the history should include the committed edit alongside lifecycle transitions");
             assertTrue(visibleText(requester.stage(), "Peminta mengonfirmasi penerimaan titipan."));
 
             clickText(requester.stage(), "Kembali ke detail");
@@ -205,6 +227,92 @@ class ProductionStageLifecycleFxTest {
         } finally {
             for (int index = sessions.size() - 1; index >= 0; index--) {
                 close(sessions.get(index));
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "nitipyuk.enableJavaFxRuntimeTests", matches = "true")
+    void productionConnectionStageDisplaysAndSelectsAValidatedLoopbackCandidate() throws Exception {
+        startToolkit();
+        InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+        int tcpCandidatePort = 49_873;
+        Path captureDirectory = Path.of(System.getProperty("nitipyuk.discoveryScreenshots",
+                "target/wp10-discovery-stage-screenshots")).toAbsolutePath().normalize();
+        Files.createDirectories(captureDirectory);
+        AtomicReference<Throwable> peerFailure = new AtomicReference<>();
+
+        try (DatagramSocket responder = new DatagramSocket(new InetSocketAddress(loopback, 0))) {
+            responder.setSoTimeout(7_000);
+            int udpPort = responder.getLocalPort();
+            Thread responderThread = new Thread(() -> {
+                try {
+                    byte[] buffer = new byte[DiscoveryProtocol.MAX_DATAGRAM_BYTES + 1];
+                    DatagramPacket request = new DatagramPacket(buffer, buffer.length);
+                    responder.receive(request);
+                    byte[] requestBytes = Arrays.copyOfRange(request.getData(), request.getOffset(),
+                            request.getOffset() + request.getLength());
+                    DiscoveryProtocol.Request decoded = DiscoveryProtocol.decodeRequest(requestBytes);
+                    byte[] response = DiscoveryProtocol.encodeResponse(decoded.nonce(), tcpCandidatePort);
+                    responder.send(new DatagramPacket(response, response.length, request.getAddress(), request.getPort()));
+                } catch (Throwable failure) {
+                    if (!responder.isClosed()) peerFailure.set(failure);
+                }
+            }, "nitipyuk-test-loopback-discovery-peer");
+            responderThread.setDaemon(true);
+            responderThread.start();
+            AppSession session = null;
+            try {
+                session = fx(() -> {
+                    System.setProperty("nitipyuk.auth.captureDir", captureDirectory.toString());
+                    AuthenticationApplication application = new AuthenticationApplication();
+                    application.setDiscoveryLookup(timeout -> UdpDiscoveryClient.discoverAt(loopback, udpPort, timeout));
+                    Stage stage = new Stage();
+                    application.start(stage);
+                    stage.setWidth(900);
+                    stage.setHeight(720);
+                    APPLICATIONS.put(stage, application);
+                    return new AppSession(application, stage, captureDirectory);
+                });
+                AppSession active = session;
+
+                clickById(active.stage(), "#discoverButton");
+                String candidateLabel = loopback.getHostAddress() + ":" + tcpCandidatePort;
+                await(() -> visibleButton(active.stage(), candidateLabel) != null,
+                        Duration.ofSeconds(8), active.stage());
+                assertTrue(peerFailure.get() == null, "the loopback peer should return one nonce-matched candidate");
+                assertTrue(visible(active.stage(), "#connectPane"));
+                assertTrue(visible(active.stage(), "#connectButton"),
+                        "the explicit connect action should remain visible with a discovery candidate present");
+                assertTrue(fx(() -> ((Label) ((VBox) lookup(active.stage(), "#discoveryCandidates"))
+                        .getChildren().getFirst()).isWrapText()),
+                        "discovery guidance should wrap instead of truncating at compact Stage widths");
+                assertEquals("Pilih server tepercaya untuk mengisi alamat.",
+                        fx(() -> ((Label) ((VBox) lookup(active.stage(), "#discoveryCandidates"))
+                                .getChildren().getFirst()).getText()));
+                assertFalse(visible(active.stage(), "#loginPane"),
+                        "a discovery hint must not authenticate or connect on its own");
+                captureNamed(active, "discovery-candidate-wide.png");
+
+                clickText(active.stage(), candidateLabel);
+                await(() -> fx(() -> "127.0.0.1".equals(
+                                ((TextField) lookup(active.stage(), "#serverAddress")).getText())
+                                && Integer.toString(tcpCandidatePort)
+                                        .equals(((TextField) lookup(active.stage(), "#serverPort")).getText())),
+                        Duration.ofSeconds(3), active.stage());
+                assertTrue(fx(() -> active.stage().getScene().getFocusOwner()
+                        == lookup(active.stage(), "#connectButton")),
+                        "candidate selection should return keyboard focus to the explicit TCP connect action");
+                assertTrue(visibleText(active.stage(), "Alamat siap. Tekan Hubungkan untuk verifikasi server."),
+                        "candidate selection should retain a concise, readable connection notice");
+                assertFalse(visible(active.stage(), "#loginPane"));
+                captureNamed(active, "discovery-candidate-selected-wide.png");
+                System.out.println("Production JavaFX discovery UI: loopback protocol candidate displayed and copied to manual endpoint; TCP connect remained explicit.");
+            } finally {
+                if (session != null) close(session);
+                responder.close();
+                responderThread.join(Duration.ofSeconds(2).toMillis());
+                assertFalse(responderThread.isAlive(), "the scripted loopback discovery peer must stop");
             }
         }
     }

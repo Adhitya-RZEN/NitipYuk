@@ -17,6 +17,7 @@ import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -74,6 +75,7 @@ public final class AuthenticationController implements AutoCloseable {
     @FXML private Region statusDot;
     @FXML private ProgressIndicator loadingIndicator;
     private final AuthenticationService service;
+    private final DiscoveryLookup discoveryLookup;
     private final SessionEpoch epoch = new SessionEpoch();
     private MarketplaceController marketplace;
     private Connection connection;
@@ -88,11 +90,20 @@ public final class AuthenticationController implements AutoCloseable {
     private Runnable screenChanged = () -> { };
 
     public AuthenticationController() {
-        this(new AuthenticationService(TcpClientConfig.defaults()));
+        this(new AuthenticationService(TcpClientConfig.defaults()), UdpDiscoveryClient::discover);
     }
 
     AuthenticationController(AuthenticationService service) {
-        this.service = service;
+        this(service, UdpDiscoveryClient::discover);
+    }
+
+    AuthenticationController(DiscoveryLookup discoveryLookup) {
+        this(new AuthenticationService(TcpClientConfig.defaults()), discoveryLookup);
+    }
+
+    AuthenticationController(AuthenticationService service, DiscoveryLookup discoveryLookup) {
+        this.service = Objects.requireNonNull(service, "service");
+        this.discoveryLookup = Objects.requireNonNull(discoveryLookup, "discoveryLookup");
     }
 
     @FXML
@@ -197,23 +208,26 @@ public final class AuthenticationController implements AutoCloseable {
     private void discoverServers() {
         if (pending != null || page != Page.CONNECT) return;
         long submitted = start(Work.DISCOVERY);
-        discoveryCandidates.getChildren().setAll(new Label("Mencari server di jaringan privat…"));
+        discoveryCandidates.getChildren().setAll(discoveryMessageLabel("Mencari server di jaringan privat…"));
         complete(submitted, CompletableFuture.supplyAsync(() -> {
-            try { return UdpDiscoveryClient.discover(Duration.ofSeconds(2)); }
+            try { return discoveryLookup.discover(Duration.ofSeconds(2)); }
             catch (IOException failure) { throw new CompletionException(failure); }
         }, discoveryWorker), (candidates, failure) -> {
             finish();
             discoveryCandidates.getChildren().clear();
             if (failure != null) {
-                discoveryCandidates.getChildren().add(new Label("Pencarian belum berhasil. Masukkan alamat IP dan port secara manual."));
+                discoveryCandidates.getChildren().add(discoveryMessageLabel(
+                        "Pencarian belum berhasil. Masukkan alamat IP dan port secara manual."));
                 message("Pencarian server gagal. Alamat manual tetap tersedia.", true);
                 return;
             }
             if (candidates.isEmpty()) {
-                discoveryCandidates.getChildren().add(new Label("Server tidak ditemukan. Masukkan alamat IP dan port secara manual."));
+                discoveryCandidates.getChildren().add(discoveryMessageLabel(
+                        "Server tidak ditemukan. Masukkan alamat IP dan port secara manual."));
                 return;
             }
-            discoveryCandidates.getChildren().add(new Label("Pilih alamat untuk mengisi kolom manual. Pastikan servernya benar sebelum menghubungkan."));
+            discoveryCandidates.getChildren().add(discoveryMessageLabel(
+                    "Pilih server tepercaya untuk mengisi alamat."));
             for (ServerCandidate candidate : candidates) {
                 Button option = new Button(candidate.endpointLabel());
                 option.setAccessibleText("Gunakan alamat server yang ditemukan " + candidate.endpointLabel());
@@ -221,7 +235,7 @@ public final class AuthenticationController implements AutoCloseable {
                 option.setOnAction(event -> {
                     serverAddress.setText(candidate.address().getHostAddress());
                     serverPort.setText(Integer.toString(candidate.tcpPort()));
-                    message("Alamat diisi. Tekan Hubungkan untuk memeriksa server melalui TCP.", false);
+                    message("Alamat siap. Tekan Hubungkan untuk verifikasi server.", false);
                     focus(connectButton);
                 });
                 discoveryCandidates.getChildren().add(option);
@@ -721,6 +735,13 @@ public final class AuthenticationController implements AutoCloseable {
         screenChanged.run();
     }
 
+    private static Label discoveryMessageLabel(String text) {
+        Label label = new Label(text);
+        label.setWrapText(true);
+        label.setMaxWidth(Double.MAX_VALUE);
+        return label;
+    }
+
     private enum Page { CONNECT, LOGIN, REGISTER, HOME, PROFILE }
 
     private enum Work {
@@ -738,5 +759,10 @@ public final class AuthenticationController implements AutoCloseable {
         Work(String label) {
             this.label = label;
         }
+    }
+
+    @FunctionalInterface
+    interface DiscoveryLookup {
+        List<ServerCandidate> discover(Duration timeout) throws IOException;
     }
 }
