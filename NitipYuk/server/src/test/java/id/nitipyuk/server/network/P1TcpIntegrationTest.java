@@ -206,6 +206,49 @@ class P1TcpIntegrationTest {
         }
     }
 
+    @Test
+    void interruptedBinaryReceiptFrameLeavesNoAttachmentOrIdempotencyRecord() throws Exception {
+        try (Fixture fixture = new Fixture(temporaryDirectory.resolve("p1-interrupted-upload.sqlite"));
+                Peer requester = fixture.peer(); Peer runner = fixture.peer()) {
+            requester.register("interrupt.requester", "Mira Peminta");
+            runner.register("interrupt.runner", "Ardi Runner");
+            requester.login("interrupt.requester");
+            runner.login("interrupt.runner");
+
+            JsonObject draft = new JsonObject();
+            draft.addProperty("title", "Sarapan sintetis sebelum kelas");
+            draft.addProperty("details", "Roti untuk uji transfer terputus");
+            draft.addProperty("purchaseLocation", "Kantin Utara kampus");
+            draft.addProperty("privateDeliveryAddress", "Alamat sintetis uji transfer");
+            draft.addProperty("notes", "Data lokal otomatis");
+            draft.addProperty("budgetMinor", 20_000);
+            draft.addProperty("feeMinor", 2_000);
+            draft.addProperty("deadlineMs", System.currentTimeMillis() + 60_000);
+            JsonObject created = requester.success(OrderActions.ORDER_CREATE, UUID.randomUUID(), draft);
+            UUID orderId = UUID.fromString(created.get("orderId").getAsString());
+            runner.success(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), idAndVersion(orderId, 1));
+            runner.success(OrderActions.ORDER_TRANSITION, UUID.randomUUID(),
+                    transition(orderId, 2, "PURCHASING", null));
+
+            byte[] content = smallReceiptFixture();
+            UUID operationId = UUID.randomUUID();
+            JsonObject metadata = new JsonObject();
+            metadata.addProperty("orderId", orderId.toString());
+            metadata.addProperty("size", content.length);
+            metadata.addProperty("contentType", "image/png");
+            metadata.addProperty("sha256", sha256(content));
+            runner.sendInterruptedBinaryUpload(operationId, metadata, content, 8);
+
+            assertTrue(awaitSessionCount(fixture, 1, Duration.ofSeconds(5)),
+                    "the TCP server must clean up the session after receiving an incomplete binary frame");
+            assertTrue(runner.awaitStopped(), "the client reader must stop after the disconnected upload");
+            assertEquals(0, fixture.scalar("SELECT COUNT(*) FROM attachments WHERE order_id = ?", orderId));
+            assertEquals(0, fixture.scalar(
+                    "SELECT COUNT(*) FROM processed_operations WHERE action = 'ATTACHMENT_UPLOAD' AND operation_id = ?",
+                    operationId));
+        }
+    }
+
     private static JsonObject id(UUID id) {
         JsonObject result = new JsonObject();
         if (id != null) result.addProperty("orderId", id.toString());
@@ -244,6 +287,14 @@ class P1TcpIntegrationTest {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         assertTrue(ImageIO.write(image, "png", bytes));
         assertTrue(bytes.size() > 1_000_000, "fixture must create TCP back-pressure for a stopped reader");
+        return bytes.toByteArray();
+    }
+
+    private static byte[] smallReceiptFixture() throws IOException {
+        BufferedImage image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(4, 4, java.awt.Color.MAGENTA.getRGB());
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(image, "png", bytes));
         return bytes.toByteArray();
     }
 
@@ -452,6 +503,26 @@ class P1TcpIntegrationTest {
                 throw new AssertionError("ATTACHMENT_UPLOAD rejected: " + response.error().code());
             }
             return response.payload();
+        }
+
+        private void sendInterruptedBinaryUpload(
+                UUID operationId, JsonObject payload, byte[] content, int partialContentLength) throws IOException {
+            ProtocolEnvelope request = ProtocolEnvelope.request(UUID.randomUUID().toString(),
+                    operationId.toString(), P1Actions.ATTACHMENT_UPLOAD, payload);
+            byte[] metadata = request.toJsonBytes();
+            byte[] binaryPayload = FrameCodec.encodeBinaryPayload(metadata, content);
+            ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+            FrameCodec.write(new WireFrame(FrameType.BINARY, binaryPayload), encoded);
+            byte[] completeFrame = encoded.toByteArray();
+            int partialLength = 5 + Integer.BYTES + metadata.length + Math.min(partialContentLength, content.length - 1);
+            if (partialLength >= completeFrame.length) {
+                throw new IllegalArgumentException("Interrupted frame prefix must omit receipt bytes");
+            }
+            synchronized (writeLock) {
+                output.write(completeFrame, 0, partialLength);
+                output.flush();
+            }
+            socket.close();
         }
 
         private BinaryResult download(JsonObject payload) throws Exception {
