@@ -375,7 +375,7 @@ class P1TcpIntegrationTest {
             OrderService orders = new OrderService(database, writes, operations);
             BudgetRequestHandler budgets = new BudgetRequestHandler(
                     new BudgetService(database, writes, operations), sessions, eventPublisher::publishBudgetChanged);
-            P1RequestHandler p1 = new P1RequestHandler(new MessagingService(database, operations),
+            P1RequestHandler p1 = new P1RequestHandler(new MessagingService(database, writes, operations),
                     new AttachmentService(database, writes, operations), budgets, sessions, eventPublisher);
             ApplicationRequestHandler router = new ApplicationRequestHandler(authentication,
                     new OrderRequestHandler(orders, sessions, eventPublisher::publishOrderChanged), p1);

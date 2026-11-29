@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import id.nitipyuk.server.persistence.IdempotencyStore;
 import id.nitipyuk.server.persistence.SqliteDatabase;
+import id.nitipyuk.server.persistence.SqliteDatabaseBusyWaitProbe;
 import id.nitipyuk.server.persistence.UserAccountRepository;
 import id.nitipyuk.server.persistence.WriteCoordinator;
 import id.nitipyuk.server.security.PasswordHash;
@@ -127,7 +128,9 @@ class OrderExpiryWorkerTest {
     @Test
     void closeDuringActiveJdbcWriteReturnsBoundedlyAndLeavesWorkerAndDatabaseConsistent() throws Exception {
         Clock clock = Clock.fixed(Instant.ofEpochMilli(FIXED_NOW), ZoneId.of("UTC"));
-        SqliteDatabase database = new SqliteDatabase(temporaryDirectory.resolve("expiry-worker-active-jdbc.sqlite"));
+        CountDownLatch sqliteBusyWaitStarted = new CountDownLatch(1);
+        SqliteDatabase database = SqliteDatabaseBusyWaitProbe.open(
+                temporaryDirectory.resolve("expiry-worker-active-jdbc.sqlite"), sqliteBusyWaitStarted);
         WriteCoordinator writes = new WriteCoordinator(database);
         UserAccountRepository accounts = new UserAccountRepository(database, writes);
         PasswordHash passwordHash = new PasswordHasher().hash("synthetic-expiry-active-jdbc-password".toCharArray());
@@ -140,14 +143,16 @@ class OrderExpiryWorkerTest {
                 new OrderService(database, writes, new IdempotencyStore(writes, clock), clock));
         try (Connection blocker = database.openConnection()) {
             blocker.setAutoCommit(false);
-            try (PreparedStatement statement = blocker.prepareStatement("UPDATE orders SET notes = ? WHERE id = ?")) {
-                statement.setString(1, "Synthetic lock held for shutdown test");
-                statement.setString(2, orderIds.getFirst().toString());
-                assertEquals(1, statement.executeUpdate(), "the second connection should hold SQLite's writer lock");
+            try (Statement statement = blocker.createStatement();
+                    ResultSet result = statement.executeQuery("SELECT COUNT(*) FROM orders")) {
+                assertTrue(result.next());
+                assertEquals(DUE_ORDER_COUNT, result.getInt(1),
+                        "the second connection should hold a read snapshot while the expiry write commits");
             }
 
             worker.start();
-            await(OrderExpiryWorkerTest::expiryWorkerIsExecutingJdbcWrite, Duration.ofSeconds(4));
+            assertTrue(sqliteBusyWaitStarted.await(4, TimeUnit.SECONDS),
+                    "the expiry worker must reach SQLite's busy handler while the separate writer holds the lock");
             long closeStarted = System.nanoTime();
             worker.close();
             long closeMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - closeStarted);
@@ -275,7 +280,7 @@ class OrderExpiryWorkerTest {
             if (condition.isTrue()) {
                 return;
             }
-            Thread.yield();
+            Thread.sleep(5);
         }
         assertTrue(condition.isTrue(), "condition was not observed before deadline");
     }
@@ -298,16 +303,6 @@ class OrderExpiryWorkerTest {
                 .flatMap(entry -> java.util.Arrays.stream(entry.getValue()))
                 .anyMatch(frame -> frame.getMethodName().equals("acquireInterruptibly")
                         || frame.getMethodName().equals("lockInterruptibly"));
-    }
-
-    private static boolean expiryWorkerIsExecutingJdbcWrite() {
-        return Thread.getAllStackTraces().entrySet().stream()
-                .filter(entry -> entry.getKey().isAlive()
-                        && entry.getKey().getName().equals("nitipyuk-order-expiry"))
-                .flatMap(entry -> java.util.Arrays.stream(entry.getValue()))
-                .anyMatch(frame -> frame.getClassName().startsWith("org.sqlite.")
-                        && (frame.getMethodName().equals("executeUpdate")
-                                || frame.getMethodName().equals("executeLargeUpdate")));
     }
 
     @FunctionalInterface

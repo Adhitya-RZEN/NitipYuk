@@ -53,7 +53,7 @@ class MessagingServiceTest {
     void setUp() throws Exception {
         database = new SqliteDatabase(temporaryDirectory.resolve("messaging.sqlite"));
         WriteCoordinator writes = new WriteCoordinator(database);
-        messaging = new MessagingService(database, new IdempotencyStore(writes),
+        messaging = new MessagingService(database, writes, new IdempotencyStore(writes),
                 Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
         requester = user("pemesan", "Pemesan Uji");
         runner = user("runner", "Runner Uji");
@@ -259,6 +259,44 @@ class MessagingServiceTest {
     }
 
     @Test
+    void notificationReadStateIsPrivatePerAccountAndIdempotent() throws Exception {
+        messaging.send(requester, UUID.randomUUID(), bytes(payload(order, "Pesan untuk notifikasi")),
+                order, "Pesan untuk notifikasi");
+
+        JsonObject requesterInitial = messaging.listNotifications(requester, 0, 10).payload();
+        JsonObject messageNotification = requesterInitial.getAsJsonArray("notifications").asList().stream()
+                .map(item -> item.getAsJsonObject())
+                .filter(item -> item.get("kind").getAsString().equals("MESSAGE"))
+                .findFirst().orElseThrow();
+        String notificationId = messageNotification.get("id").getAsString();
+        assertFalse(messageNotification.get("read").getAsBoolean());
+
+        messaging.markNotificationRead(requester, notificationId);
+        messaging.markNotificationRead(requester, notificationId);
+
+        JsonObject requesterAfter = messaging.listNotifications(requester, 0, 10).payload();
+        JsonObject requesterMessageAfter = requesterAfter.getAsJsonArray("notifications").asList().stream()
+                .map(item -> item.getAsJsonObject())
+                .filter(item -> item.get("id").getAsString().equals(notificationId))
+                .findFirst().orElseThrow();
+        assertTrue(requesterMessageAfter.get("read").getAsBoolean());
+        assertEquals(1, rowCountForUser("notification_reads", requester));
+
+        JsonObject runnerBefore = messaging.listNotifications(runner, 0, 10).payload();
+        JsonObject runnerMessage = runnerBefore.getAsJsonArray("notifications").asList().stream()
+                .map(item -> item.getAsJsonObject())
+                .filter(item -> item.get("id").getAsString().equals(notificationId))
+                .findFirst().orElseThrow();
+        assertFalse(runnerMessage.get("read").getAsBoolean(),
+                "read state must be scoped to the authenticated account");
+
+        MessagingService.MessagingException denied = assertThrows(MessagingService.MessagingException.class,
+                () -> messaging.markNotificationRead(outsider, notificationId));
+        assertEquals(ProtocolErrorCode.NOT_FOUND, denied.code());
+        assertEquals(1, rowCount("notification_reads"));
+    }
+
+    @Test
     void invalidTextNeverEntersIdempotencyOrMessageTables() throws Exception {
         String[] invalid = {"", "   ", "\u0000", "bad\ud800text", "x".repeat(2_001)};
         for (String text : invalid) {
@@ -376,6 +414,17 @@ class MessagingServiceTest {
                 ResultSet result = statement.executeQuery("SELECT COUNT(*) FROM " + table)) {
             assertTrue(result.next());
             return result.getInt(1);
+        }
+    }
+
+    private int rowCountForUser(String table, UUID userId) throws Exception {
+        try (Connection connection = database.openConnection(); PreparedStatement statement = connection
+                .prepareStatement("SELECT COUNT(*) FROM " + table + " WHERE user_id = ?")) {
+            statement.setString(1, userId.toString());
+            try (ResultSet result = statement.executeQuery()) {
+                assertTrue(result.next());
+                return result.getInt(1);
+            }
         }
     }
 

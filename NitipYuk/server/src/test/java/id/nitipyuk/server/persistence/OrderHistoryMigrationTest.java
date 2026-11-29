@@ -25,6 +25,7 @@ class OrderHistoryMigrationTest {
                 Statement statement = connection.createStatement()) {
             statement.execute("CREATE TABLE schema_version(singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL)");
             statement.execute("INSERT INTO schema_version(singleton, version) VALUES (1, 1)");
+            statement.execute("CREATE TABLE users(id TEXT PRIMARY KEY NOT NULL) STRICT");
             statement.execute("""
                     CREATE TABLE order_status_history(
                         id TEXT PRIMARY KEY, order_id TEXT NOT NULL, actor_id TEXT,
@@ -38,7 +39,7 @@ class OrderHistoryMigrationTest {
         }
 
         SqliteDatabase migrated = new SqliteDatabase(path);
-        assertEquals(3, migrated.currentSchemaVersion());
+        assertEquals(5, migrated.currentSchemaVersion());
         try (Connection connection = migrated.openConnection();
                 PreparedStatement statement = connection.prepareStatement(
                         "SELECT id, resulting_version FROM order_status_history ORDER BY order_id, resulting_version");

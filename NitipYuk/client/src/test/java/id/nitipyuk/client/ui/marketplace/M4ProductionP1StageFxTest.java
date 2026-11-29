@@ -62,21 +62,72 @@ class M4ProductionP1StageFxTest {
             StageSession runner = registerLogin("m4_run_" + unique, "Ardi Runner", port, captures, 1240, 860);
             StageSession observer = registerLogin("m4_obs_" + unique, "Sari Pengamat", port, captures, 800, 840);
 
+            await(() -> visibleButton(requester.stage(), "Buat titipan") != null, 15, requester.stage());
+            capture(requester.stage(), captures.resolve("post-qa-dashboard-wide.png"));
+            clickById(requester.stage(), "#profileNav");
+            await(() -> present(requester.stage(), "#profileUniversity"), 10, requester.stage());
+            await(() -> !present(requester.stage(), "#loadingIndicator")
+                    && textFieldEquals(requester.stage(), "#profileDisplayName", "Mira Peminta"), 20, requester.stage());
+            setText(requester.stage(), "#profileUniversity", "Universitas Kampus Utara");
+            setText(requester.stage(), "#profileFaculty", "Fakultas Rekayasa");
+            setText(requester.stage(), "#profileDepartment", "Informatika");
+            setText(requester.stage(), "#profileStudyProgram", "Teknik Informatika");
+            setText(requester.stage(), "#profileEntryYear", Integer.toString(LocalDate.now().getYear() - 2));
+            setArea(requester.stage(), "#profileBio", "Senang membantu teman di sekitar kampus.");
+            assertTrue(textFieldEquals(requester.stage(), "#profileUniversity", "Universitas Kampus Utara"));
+            assertTrue(textFieldEquals(requester.stage(), "#profileFaculty", "Fakultas Rekayasa"));
+            assertTrue(textFieldEquals(requester.stage(), "#profileDepartment", "Informatika"));
+            assertTrue(textFieldEquals(requester.stage(), "#profileStudyProgram", "Teknik Informatika"));
+            assertTrue(textFieldEquals(requester.stage(), "#profileEntryYear", Integer.toString(LocalDate.now().getYear() - 2)));
+            assertTrue(areaEquals(requester.stage(), "#profileBio", "Senang membantu teman di sekitar kampus."));
+            clickText(requester.stage(), "Simpan perubahan");
+            await(() -> visibleText(requester.stage(), "Perubahan profil tersimpan."), 20, requester.stage());
+            await(() -> textFieldEquals(requester.stage(), "#profileUniversity", "Universitas Kampus Utara")
+                    && textFieldEquals(requester.stage(), "#profileFaculty", "Fakultas Rekayasa")
+                    && textFieldEquals(requester.stage(), "#profileDepartment", "Informatika")
+                    && textFieldEquals(requester.stage(), "#profileStudyProgram", "Teknik Informatika")
+                    && textFieldEquals(requester.stage(), "#profileEntryYear", Integer.toString(LocalDate.now().getYear() - 2))
+                    && areaEquals(requester.stage(), "#profileBio", "Senang membantu teman di sekitar kampus."),
+                    10, requester.stage());
+            capture(requester.stage(), captures.resolve("post-qa-profile-wide.png"));
+            clickById(requester.stage(), "#homeNav");
+            await(() -> visibleButton(requester.stage(), "Buat titipan") != null, 10, requester.stage());
+            resize(requester, 810, 900);
+            capture(requester.stage(), captures.resolve("post-qa-dashboard-compact.png"));
+            resize(requester, 1440, 900);
+
             clickText(requester.stage(), "Buat titipan");
             await(() -> present(requester.stage(), "#title"), 5, requester.stage());
             fillOrder(requester.stage(), unique);
             capture(requester.stage(), captures.resolve("m4-create-order-wide.png"));
             clickText(requester.stage(), "Publikasikan titipan");
             await(() -> visibleText(requester.stage(), "Bekal Kampus " + unique), 20, requester.stage());
+            clickById(requester.stage(), "#myOrdersNav");
+            await(() -> visibleButton(requester.stage(), "Detail") != null, 15, requester.stage());
+            capture(requester.stage(), captures.resolve("post-qa-my-orders-wide.png"));
+            resize(requester, 810, 900);
+            capture(requester.stage(), captures.resolve("post-qa-my-orders-compact.png"));
+            resize(requester, 1440, 900);
             clickById(runner.stage(), "#exploreNav");
             await(() -> visibleButton(runner.stage(), "Detail") != null, 15, runner.stage());
             clickText(runner.stage(), "Detail");
             await(() -> visibleButton(runner.stage(), "Ambil titipan") != null, 10, runner.stage());
+            clickById(requester.stage(), "#homeNav");
+            await(() -> labelEquals(requester.stage(), "#dashboard-requested-count", "1")
+                    && labelEquals(requester.stage(), "#dashboard-available-count", "1"), 15, requester.stage());
+            capture(requester.stage(), captures.resolve("post-qa-dashboard-after-create.png"));
             dialogAction(runner.stage(), "Ambil titipan", "Ambil titipan", null);
             await(() -> visibleButton(runner.stage(), "Mulai pembelian") != null, 20, runner.stage());
             capture(runner.stage(), captures.resolve("m4-order-accepted-runner.png"));
 
+            await(() -> labelEquals(requester.stage(), "#dashboard-requested-count", "1")
+                    && labelEquals(requester.stage(), "#dashboard-available-count", "0"), 20, requester.stage());
+            capture(requester.stage(), captures.resolve("post-qa-dashboard-after-accept.png"));
+            clickById(requester.stage(), "#myOrdersNav");
+            await(() -> visibleText(requester.stage(), "Diterima runner"), 20, requester.stage());
+            clickText(requester.stage(), "Detail");
             await(() -> visibleButton(requester.stage(), "Buka percakapan") != null, 20, requester.stage());
+            capture(requester.stage(), captures.resolve("post-qa-order-detail-wide.png"));
             clickText(requester.stage(), "Buka percakapan");
             await(() -> present(requester.stage(), "#messageComposer"), 15, requester.stage());
             await(() -> enabledButton(requester.stage(), "Kirim pesan") != null, 15, requester.stage());
@@ -99,7 +150,10 @@ class M4ProductionP1StageFxTest {
             dialogAction(runner.stage(), "Ajukan perubahan anggaran", "OK", "30000");
             clickById(requester.stage(), "#notificationsNav");
             await(() -> visibleButton(requester.stage(), "Lihat titipan") != null, 20, requester.stage());
-            capture(requester.stage(), captures.resolve("m4-notifications-wide.png"));
+            capture(requester.stage(), captures.resolve("post-qa-notifications-unread.png"));
+            clickText(requester.stage(), "Tandai sudah dibaca");
+            await(() -> visibleText(requester.stage(), "Dibaca"), 15, requester.stage());
+            capture(requester.stage(), captures.resolve("post-qa-notifications-read.png"));
             clickById(requester.stage(), "#myOrdersNav");
             await(() -> visibleButton(requester.stage(), "Detail") != null, 15, requester.stage());
             clickText(requester.stage(), "Detail");
@@ -278,6 +332,20 @@ class M4ProductionP1StageFxTest {
     private static void setText(Stage stage, String selector, String text) throws Exception { fx(() -> { ((TextField) lookup(stage, selector)).setText(text); return null; }); }
     private static void setArea(Stage stage, String selector, String text) throws Exception { fx(() -> { ((TextArea) lookup(stage, selector)).setText(text); return null; }); }
     private static void setPassword(Stage stage, String selector, String text) throws Exception { fx(() -> { ((PasswordField) lookup(stage, selector)).setText(text); return null; }); }
+    private static void resize(StageSession session, double width, double height) throws Exception {
+        fx(() -> {
+            session.stage().setWidth(width);
+            session.stage().setHeight(height);
+            return null;
+        });
+        await(() -> fx(() -> session.stage().getScene().getWidth() > width - 60
+                && session.stage().getScene().getWidth() < width + 10), 4, session.stage());
+        fx(() -> {
+            session.stage().getScene().getRoot().applyCss();
+            session.stage().getScene().getRoot().layout();
+            return null;
+        });
+    }
     private static void clickById(Stage stage, String selector) throws Exception { fx(() -> { ((Button) lookup(stage, selector)).fire(); return null; }); }
     private static void clickText(Stage stage, String text) throws Exception { fx(() -> { Button button = visibleButton(stage, text); assertNotNull(button, "visible button " + text); button.fire(); return null; }); }
     private static Button visibleButton(Stage stage, String text) {
@@ -309,6 +377,24 @@ class M4ProductionP1StageFxTest {
                                 .anyMatch(label -> shown(label) && label.getText() != null && label.getText().contains(text))));
     }
     private static boolean present(Stage stage, String selector) throws Exception { return fx(() -> { Node node = lookup(stage, selector); return node != null && node.isVisible(); }); }
+    private static boolean labelEquals(Stage stage, String selector, String expected) throws Exception {
+        return fx(() -> {
+            Node node = lookup(stage, selector);
+            return node instanceof Labeled label && shown(label) && expected.equals(label.getText());
+        });
+    }
+    private static boolean textFieldEquals(Stage stage, String selector, String expected) throws Exception {
+        return fx(() -> {
+            Node node = lookup(stage, selector);
+            return node instanceof TextField field && expected.equals(field.getText());
+        });
+    }
+    private static boolean areaEquals(Stage stage, String selector, String expected) throws Exception {
+        return fx(() -> {
+            Node node = lookup(stage, selector);
+            return node instanceof TextArea area && expected.equals(area.getText());
+        });
+    }
     private static void await(Callable<Boolean> condition, int seconds, Stage stage) throws Exception {
         long limit = System.nanoTime() + Duration.ofSeconds(seconds).toNanos();
         while (System.nanoTime() < limit) { if (condition.call()) return; Thread.sleep(50); }

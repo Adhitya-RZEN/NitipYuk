@@ -10,6 +10,7 @@ import id.nitipyuk.server.persistence.IdempotencyConflictException;
 import id.nitipyuk.server.security.Session;
 import id.nitipyuk.server.security.SessionRegistry;
 import id.nitipyuk.shared.order.OrderActions;
+import id.nitipyuk.shared.order.DashboardSummary;
 import id.nitipyuk.shared.order.OrderHistoryEntry;
 import id.nitipyuk.shared.order.OrderListItem;
 import id.nitipyuk.shared.order.OrderStatus;
@@ -66,6 +67,7 @@ public final class OrderRequestHandler implements TcpRequestHandler {
             return switch (request.action()) {
                 case OrderActions.ORDER_LIST -> list(request, payload);
                 case OrderActions.MY_ORDERS -> myOrders(actorId, request, payload);
+                case OrderActions.DASHBOARD_SUMMARY -> dashboardSummary(actorId, request, payload);
                 case OrderActions.ORDER_GET -> get(actorId, request, payload);
                 case OrderActions.ORDER_HISTORY -> history(actorId, request, payload);
                 case OrderActions.OPERATION_STATUS -> operationStatus(actorId, request, payload);
@@ -107,6 +109,13 @@ public final class OrderRequestHandler implements TcpRequestHandler {
         OrderService.Page<OrderListItem> page = orders.myOrders(
                 actorId, scope, statusGroup, page(payload, "page"), pageSize(payload));
         return pageResponse("orders", page);
+    }
+
+    private JsonObject dashboardSummary(UUID actorId, ProtocolEnvelope request, JsonObject payload) throws Exception {
+        requireRead(request);
+        requireFields(payload, Set.of());
+        DashboardSummary summary = orders.dashboardSummary(actorId);
+        return GSON.toJsonTree(summary).getAsJsonObject();
     }
 
     private JsonObject get(UUID actorId, ProtocolEnvelope request, JsonObject payload) throws Exception {

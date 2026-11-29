@@ -66,6 +66,8 @@ class AuthenticationTcpTest {
                     registration("  Ｋampus.User  ", "  Test User  ", SYNTHETIC_PASSWORD)));
             assertEquals("kampus.user", firstProfile.get("username").getAsString());
             assertEquals("Test User", firstProfile.get("displayName").getAsString());
+            assertTrue(firstProfile.get("university").isJsonNull(), "existing/new accounts keep optional biodata empty by default");
+            assertTrue(firstProfile.get("entryYear").isJsonNull());
             expectError(first.request(PROFILE_GET), ProtocolErrorCode.AUTH_REQUIRED);
             JsonObject secondProfile = profile(second.request(REGISTER,
                     registration("kampus.second", "Second User", OTHER_SYNTHETIC_PASSWORD)));
@@ -85,9 +87,33 @@ class AuthenticationTcpTest {
             expectError(first.request(PROFILE_UPDATE, spoof), ProtocolErrorCode.INVALID_REQUEST);
             expectError(first.request(PROFILE_UPDATE, fields("displayName", "\n")),
                     ProtocolErrorCode.INVALID_REQUEST);
-            JsonObject saved = profile(first.request(PROFILE_UPDATE, fields("displayName", "  Updated User  ")));
+            JsonObject update = fields("displayName", "  Updated User  ");
+            update.addProperty("university", "Universitas Uji");
+            update.addProperty("faculty", "Fakultas Teknik");
+            update.addProperty("department", "Informatika");
+            update.addProperty("studyProgram", "Teknik Informatika");
+            update.addProperty("entryYear", 2024);
+            update.addProperty("bio", "Senang membantu teman kampus.");
+            JsonObject saved = profile(first.request(PROFILE_UPDATE, update));
             assertEquals(firstProfile.get("id"), saved.get("id"));
             assertEquals("Updated User", saved.get("displayName").getAsString());
+            assertEquals("Universitas Uji", saved.get("university").getAsString());
+            assertEquals(2024, saved.get("entryYear").getAsInt());
+            assertEquals("Senang membantu teman kampus.", saved.get("bio").getAsString());
+            JsonObject tooLong = update.deepCopy();
+            tooLong.addProperty("university", "U".repeat(121));
+            expectError(first.request(PROFILE_UPDATE, tooLong), ProtocolErrorCode.INVALID_REQUEST);
+            JsonObject futureYear = update.deepCopy();
+            futureYear.addProperty("entryYear", 9999);
+            expectError(first.request(PROFILE_UPDATE, futureYear), ProtocolErrorCode.INVALID_REQUEST);
+            JsonObject tooLongBio = update.deepCopy();
+            tooLongBio.addProperty("bio", "B".repeat(281));
+            expectError(first.request(PROFILE_UPDATE, tooLongBio), ProtocolErrorCode.INVALID_REQUEST);
+            JsonObject renamedOnly = profile(first.request(PROFILE_UPDATE, fields("displayName", "Name Only")));
+            assertEquals("Name Only", renamedOnly.get("displayName").getAsString());
+            assertEquals("Universitas Uji", renamedOnly.get("university").getAsString(),
+                    "legacy display-name-only updates must preserve the optional profile fields");
+            saved = renamedOnly;
             assertEquals(secondProfile, profile(second.request(PROFILE_GET)));
             assertEquals(Set.of("loggedOut"), success(first.request(LOGOUT)).keySet());
             expectError(first.request(PROFILE_GET), ProtocolErrorCode.AUTH_REQUIRED);
@@ -100,12 +126,15 @@ class AuthenticationTcpTest {
             }
             awaitSessionCount(fixture.sessions, 1);
             assertEquals(secondProfile, profile(second.request(PROFILE_GET)));
-            verifyPersistedUser(fixture.database, "kampus.user", "Updated User");
+            verifyPersistedUser(fixture.database, "kampus.user", "Name Only");
         }
         assertEquals(0, fixture.sessions.size());
         SqliteDatabase reopened = new SqliteDatabase(fixture.database.path());
-        assertEquals("Updated User", new UserAccountRepository(reopened, new WriteCoordinator(reopened))
-                .findForLogin("kampus.user").orElseThrow().user().displayName());
+        UserAccountRepository.LoginAccount reopenedAccount = new UserAccountRepository(
+                reopened, new WriteCoordinator(reopened)).findForLogin("kampus.user").orElseThrow();
+        assertEquals("Name Only", reopenedAccount.user().displayName());
+        assertEquals("Universitas Uji", reopenedAccount.user().university());
+        assertEquals("Informatika", reopenedAccount.user().department());
     }
 
     @Test
@@ -378,7 +407,8 @@ class AuthenticationTcpTest {
         JsonObject data = success(response);
         assertEquals(Set.of("profile"), data.keySet());
         JsonObject profile = data.getAsJsonObject("profile");
-        assertEquals(Set.of("id", "username", "displayName"), profile.keySet());
+        assertEquals(Set.of("id", "username", "displayName", "university", "faculty", "department",
+                "studyProgram", "entryYear", "bio"), profile.keySet());
         return profile;
     }
 

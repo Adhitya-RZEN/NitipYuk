@@ -6,7 +6,7 @@ M = Must/P0, S = Should/P1, C = Could/P2. IDs retained from Phase 02. FR-N10 pro
 | FR-A01 | M | Register account |
 | FR-A02 | M | Login with valid credentials |
 | FR-A03 | M | Logout |
-| FR-A04 | M | View/update own profile |
+| FR-A04 | M | View/update own profile, including optional university, faculty, department, study program, entry year, and short bio; campus biodata is private by default |
 | FR-A05 | S | Change password |
 | FR-A06 | C | Upload avatar |
 | FR-O01 | M | Create order |
@@ -34,8 +34,8 @@ M = Must/P0, S = Should/P1, C = Could/P2. IDs retained from Phase 02. FR-N10 pro
 | FR-C02 | S | Retrieve conversation history |
 | FR-C03 | S | Receive messages in real time while online |
 | FR-C04 | S | Receive order change notifications |
-| FR-C05 | S | View notification list |
-| FR-C06 | C | Unread indicator |
+| FR-C05 | S | View notification list with per-account read state |
+| FR-C06 | C | Unread indicator; implemented as contextual notification read/unread state |
 | FR-N01 | M | Connect by IP and port |
 | FR-N02 | M | Direct Java TCP Socket communication |
 | FR-N03 | M | Java I/O streams |

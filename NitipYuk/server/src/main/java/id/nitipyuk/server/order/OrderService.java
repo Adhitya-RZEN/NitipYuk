@@ -10,6 +10,7 @@ import id.nitipyuk.server.persistence.OperationIdentity;
 import id.nitipyuk.server.persistence.SqliteDatabase;
 import id.nitipyuk.server.persistence.WriteCoordinator;
 import id.nitipyuk.shared.order.OrderHistoryEntry;
+import id.nitipyuk.shared.order.DashboardSummary;
 import id.nitipyuk.shared.order.OrderListItem;
 import id.nitipyuk.shared.order.OrderStatus;
 import id.nitipyuk.shared.order.OrderSummary;
@@ -72,6 +73,34 @@ public final class OrderService {
         validatePage(page, pageSize);
         return pageOrders(new QueryFilter("WHERE o.status = 'OPEN' AND o.deadline_ms > ?", List.of(now())),
                 page, pageSize);
+    }
+
+    /** Reads all dashboard counts in one SQLite statement so they describe the same server snapshot. */
+    public DashboardSummary dashboardSummary(UUID actorId) throws SQLException {
+        Objects.requireNonNull(actorId, "actorId");
+        long timestamp = now();
+        try (Connection connection = database.openConnection();
+                PreparedStatement statement = connection.prepareStatement("""
+                        SELECT
+                            SUM(CASE WHEN requester_id = ?
+                                AND status IN ('OPEN', 'ACCEPTED', 'PURCHASING', 'DELIVERING', 'DELIVERED')
+                                AND (status <> 'OPEN' OR deadline_ms > ?) THEN 1 ELSE 0 END),
+                            SUM(CASE WHEN runner_id = ?
+                                AND status IN ('ACCEPTED', 'PURCHASING', 'DELIVERING', 'DELIVERED') THEN 1 ELSE 0 END),
+                            SUM(CASE WHEN status = 'OPEN' AND deadline_ms > ? THEN 1 ELSE 0 END)
+                        FROM orders
+                        """)) {
+            statement.setString(1, actorId.toString());
+            statement.setLong(2, timestamp);
+            statement.setString(3, actorId.toString());
+            statement.setLong(4, timestamp);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    throw new SQLException("Dashboard summary query returned no row");
+                }
+                return new DashboardSummary(result.getLong(1), result.getLong(2), result.getLong(3));
+            }
+        }
     }
 
     public Page<OrderListItem> myOrders(

@@ -8,12 +8,12 @@
     -color-purple: #4D46D4;
     -color-accent: #665FE1;
     -color-border: #E2E4EC;
-    -color-workspace: #EFEFFF;
+    -color-workspace: #F8F6F1;
     -fx-text-fill: -color-text;
 }
 
 .app-shell {
-    -fx-background-color: -color-workspace;
+    -fx-background-color: #F8F6F1;
 }
 
 .sidebar {
@@ -118,12 +118,12 @@
 }
 
 .main-frame {
-    -fx-background-color: #EFEFFF;
+    -fx-background-color: #F8F6F1;
 }
 
 .toolbar {
-    -fx-background-color: #FFFFFF;
-    -fx-border-color: transparent transparent #E7E9F0 transparent;
+    -fx-background-color: #F8F6F1;
+    -fx-border-color: transparent transparent #DED9CF transparent;
     -fx-border-width: 0 0 1px 0;
     -fx-padding: 10 28 10 30;
     -fx-min-height: 64px;
@@ -237,13 +237,13 @@
 
 .content-scroll {
     -fx-background-color: transparent;
-    -fx-background: #EFEFFF;
+    -fx-background: #F8F6F1;
     -fx-padding: 0;
     -fx-border-color: transparent;
 }
 
 .content-scroll > .viewport {
-    -fx-background-color: #EFEFFF;
+    -fx-background-color: #F8F6F1;
 }
 
 .content-scroll > .scroll-bar:vertical {
@@ -314,16 +314,24 @@
     -fx-text-fill: #3C30BD;
 }
 
-.metric-card, .order-card, .order-row-card, .form-panel, .empty-state {
+.metric-card, .order-card, .order-row-card {
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-border-color: transparent transparent #D8D3C9 transparent;
+    -fx-border-radius: 0;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.form-panel, .empty-state {
     -fx-background-color: #FFFFFF;
-    -fx-background-radius: 10px;
-    -fx-border-color: #E5E7EF;
-    -fx-border-radius: 10px;
+    -fx-background-radius: 8px;
+    -fx-border-color: #E0DBD1;
+    -fx-border-radius: 8px;
     -fx-border-width: 1px;
 }
 
 .metric-card {
-    -fx-padding: 16 18 16 18;
+    -fx-padding: 14 16 16 2;
 }
 
 .metric-title {
@@ -347,7 +355,7 @@
 }
 
 .order-card {
-    -fx-padding: 15px;
+    -fx-padding: 14px 2px 16px 2px;
 }
 
 .card-location {
@@ -355,7 +363,8 @@
 }
 
 .order-card:hover, .order-row-card:hover {
-    -fx-border-color: #CFCBFF;
+    -fx-background-color: #F2EFE8;
+    -fx-border-color: transparent transparent #A7A1FC transparent;
 }
 
 .card-title {

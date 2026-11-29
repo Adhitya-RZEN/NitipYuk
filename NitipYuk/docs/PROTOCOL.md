@@ -8,7 +8,7 @@ Persistent TCP, UTF-8, big-endian frame header. Default client target is loopbac
 
 Every request, response and event is one UTF-8 JSON object in a JSON frame. Its `version` is `1` and its `type` is `REQUEST`, `RESPONSE` or `EVENT`. A request contains a canonical lowercase UUID `requestId`, a non-empty `action` of at most 64 characters, and an object-valued `payload`. `operationId` is an optional UUID for logical mutations. Passwords and other credentials never use an operation ID or appear in logs. Request IDs identify one attempt. Operation IDs identify one logical mutation across retries.
 
-A response echoes the request ID and action. It has `success: true` with an object-valued payload, or `success: false` with an error object containing a typed `code` and user-safe, non-empty `message` of at most 512 characters. Responses do not carry an operation ID. Null fields are omitted. An event contains a non-empty `event` name of at most 64 characters and object payload, with no request ID. The shared `ProtocolEnvelope` contract enforces protocol version, message-specific fields, UUID format, UTF-8 validity, and the JSON payload limit.
+A response echoes the request ID and action. It has `success: true` with an object-valued payload, or `success: false` with an error object containing a typed `code` and user-safe, non-empty `message` of at most 512 characters. Responses do not carry an operation ID. Null envelope-level fields are omitted; explicit JSON null values inside action payloads are preserved. An event contains a non-empty `event` name of at most 64 characters and object payload, with no request ID. The shared `ProtocolEnvelope` contract enforces protocol version, message-specific fields, UUID format, UTF-8 validity, and the JSON payload limit.
 
 The first message on each new socket is `HELLO`. Its payload carries the client protocol version. The server responds with its supported protocol version before accepting any authentication request. `PING` is session-scoped and has no persistent side effects. P1 actions do not form part of these initial socket smoke tests.
 
@@ -38,7 +38,7 @@ Examples use placeholder IDs; actual UUIDs. RequestId correlates each request/re
 | Browse | ORDER_LIST, ORDER_GET, MY_ORDERS, ORDER_HISTORY |
 | Mutations | ORDER_CREATE, ORDER_UPDATE, ORDER_ACCEPT, ORDER_CANCEL, ORDER_TRANSITION, ORDER_CONFIRM |
 | Recovery | OPERATION_STATUS |
-| P1 messaging | MESSAGE_SEND, MESSAGE_LIST, NOTIFICATION_LIST |
+| P1 messaging | MESSAGE_SEND, MESSAGE_LIST, NOTIFICATION_LIST, NOTIFICATION_MARK_READ |
 | P1 files | ATTACHMENT_UPLOAD (binary request), ATTACHMENT_DOWNLOAD (JSON request, binary response) |
 | P1 budgets | BUDGET_GET, BUDGET_PROPOSE, BUDGET_DECIDE |
 
@@ -48,15 +48,17 @@ Action names and payload keys are case-sensitive. Reject missing, wrong-type, ov
 
 | Action | Request payload | Success payload |
 |---|---|---|
-| REGISTER | `{ "username": string, "displayName": string, "password": string }` | `{ "profile": { "id": UUID, "username": string, "displayName": string } }` |
-| LOGIN | `{ "username": string, "password": string }` | `{ "profile": { "id": UUID, "username": string, "displayName": string } }` |
+| REGISTER | `{ "username": string, "displayName": string, "password": string }` | `{ "profile": Profile }` |
+| LOGIN | `{ "username": string, "password": string }` | `{ "profile": Profile }` |
 | LOGOUT | `{}` | `{ "loggedOut": true }` |
-| PROFILE_GET | `{}` | `{ "profile": { "id": UUID, "username": string, "displayName": string } }` |
-| PROFILE_UPDATE | `{ "displayName": string }` | `{ "profile": { "id": UUID, "username": string, "displayName": string } }` |
+| PROFILE_GET | `{}` | `{ "profile": Profile }` |
+| PROFILE_UPDATE | Legacy `{ "displayName": string }` or full `ProfileUpdate` object | `{ "profile": Profile }` |
+
+`Profile` has exactly `id`, `username`, `displayName`, `university`, `faculty`, `department`, `studyProgram`, `entryYear`, and `bio`. The four campus text fields and bio are nullable strings; entryYear is a nullable integer. New registrations set the optional fields to null. The full update contains `displayName` and all six optional keys (string/integer or JSON null); a legacy display-name-only update preserves the stored optional values. The server normalizes and validates each field and bounds entryYear to 1900 through the current server year plus one. These fields are returned only on the authenticated account's own profile actions. They are excluded from marketplace projections, other users' profiles, notifications, and order events; empty values remain private by default.
 
 REGISTER creates the account but does not implicitly authenticate. Passwords are 1–1,024 Java `char` values and are not trimmed. Username normalization and uniqueness follow `UserAccountRepository`; duplicate concurrent registrations produce exactly one account and `USERNAME_TAKEN` for the losing request. A lost REGISTER response has unknown outcome; retrying may return `USERNAME_TAKEN`, so the UI must direct the user to attempt LOGIN. LOGIN returns no bearer token: the server binds identity to the current TCP connection. Repeated LOGIN or REGISTER on an already-authenticated connection is rejected with `FORBIDDEN`. PROFILE actions take no actor ID; the server resolves the actor only from its connection-bound session. LOGOUT revokes only that connection's session. Disconnect also revokes that connection's session; reconnect requires HELLO and LOGIN again. Payload-supplied identity fields are invalid and cannot switch or impersonate an account.
 
-Failed and in-flight LOGIN attempts are limited to five per normalized username in a 60-second rolling window, with at most 1,024 tracked usernames. If the tracker is full and no entries can expire, new usernames are temporarily rejected with `AUTH_RATE_LIMITED` until an entry can be reclaimed; this is the deliberate memory bound and can temporarily reduce login availability after many distinct failed usernames. At most four password hash/verification operations (including registration) may run concurrently; excess work fails with `SERVER_BUSY`. The username-attempt limit returns `AUTH_RATE_LIMITED`. Unknown usernames use a startup-generated dummy verifier with the same PBKDF2 parameters and the same user-safe failure as wrong passwords. Password hashing/verification occurs outside SQLite write transactions and uses the existing versioned PBKDF2-HMAC-SHA256 policy. Profile responses contain only the public profile fields above; password verifiers never leave server persistence.
+Failed and in-flight LOGIN attempts are limited to five per normalized username in a 60-second rolling window, with at most 1,024 tracked usernames. If the tracker is full and no entries can expire, new usernames are temporarily rejected with `AUTH_RATE_LIMITED` until an entry can be reclaimed; this is the deliberate memory bound and can temporarily reduce login availability after many distinct failed usernames. At most four password hash/verification operations (including registration) may run concurrently; excess work fails with `SERVER_BUSY`. The username-attempt limit returns `AUTH_RATE_LIMITED`. Unknown usernames use a startup-generated dummy verifier with the same PBKDF2 parameters and the same user-safe failure as wrong passwords. Password hashing/verification occurs outside SQLite write transactions and uses the existing versioned PBKDF2-HMAC-SHA256 policy. Profile responses contain only the authenticated owner's profile fields above; password verifiers never leave server persistence.
 
 ### Order and recovery action schemas (WP-05–07)
 
@@ -66,6 +68,7 @@ Every page request supplies integer `page` (0–20,000) and `pageSize` (1–10).
 
 | Action | Request payload | Success payload |
 |---|---|---|
+| DASHBOARD_SUMMARY | `{}` | `{ "requestedActive": integer, "helpedActive": integer, "available": integer }` — authenticated server counts from one SQLite read statement; requestedActive counts the actor's unexpired OPEN and in-progress requests, helpedActive counts the actor's assigned in-progress orders, and available counts all unexpired OPEN marketplace offers |
 | ORDER_LIST | `{ "page": integer, "pageSize": integer }` | `{ "orders": [OrderListItem], "page": integer, "pageSize": integer, "totalItems": integer, "hasMore": boolean }` — authenticated, open, unexpired marketplace offers only |
 | MY_ORDERS | `{ "page": integer, "pageSize": integer, "scope": enum(ALL, REQUESTED, HELPED), "statusGroup": enum(ALL, ACTIVE, HISTORY) }` | Same page fields with `orders`; only the session user's own requester/runner records |
 | ORDER_GET | `{ "orderId": UUID }` | `{ "order": OrderSummary }` — an unclaimed unexpired offer is public to authenticated users; accepted/closed records are visible only to requester/runner. The requester may see their address before claim; only requester and assigned runner may see it after claim |
@@ -99,8 +102,9 @@ All actions require an authenticated socket-bound session. The server derives th
 | MESSAGE_SEND | `{ "orderId": UUID, "text": string }` + operationId | `{ "message": Message }` |
 | MESSAGE_LIST | `{ "orderId": UUID, "page": integer, "pageSize": integer }` — `pageSize` 1–4 to keep worst-case escaped messages below the 64 KiB frame limit | `{ "messages": [Message], "page": integer, "pageSize": integer, "totalItems": integer, "hasMore": boolean }` |
 | NOTIFICATION_LIST | `{ "page": integer, "pageSize": integer }` | `{ "notifications": [Notification], "page": integer, "pageSize": integer, "totalItems": integer, "hasMore": boolean }` |
+| NOTIFICATION_MARK_READ | `{ "notificationId": string }` | `{ "read": true }` — account-scoped and idempotent; the identifier must belong to a derived notification for the authenticated user |
 
-`Message` has `id`, `orderId`, `senderId`, `senderDisplayName`, `text`, and `createdAtMs`. Message pages are chronological by `(createdAtMs, id)` in a single snapshot. `Notification` has `id`, `kind` (`ORDER_STATUS`, `MESSAGE`, `RECEIPT`, or `BUDGET`), `orderId`, `publicCode`, `title`, `actorDisplayName`, `summary`, and `occurredAtMs`; it omits delivery address, details, notes, and attachment bytes. Notifications are a derived, participant-authorized view of persisted status history, messages, attachments, and budget requests, ordered newest first by `(occurredAtMs, id, kind)`. No unread state is added (FR-C06 is Could).
+`Message` has `id`, `orderId`, `senderId`, `senderDisplayName`, `text`, and `createdAtMs`. Message pages are chronological by `(createdAtMs, id)` in a single snapshot. `Notification` has `id`, `kind` (`ORDER_STATUS`, `MESSAGE`, `RECEIPT`, or `BUDGET`), `orderId`, `publicCode`, `title`, `actorDisplayName`, `summary`, and `occurredAtMs`, and boolean `read`; it omits delivery address, details, notes, and attachment bytes. Notifications are a derived, participant-authorized view of persisted status history, messages, attachments, and budget requests, ordered newest first by `(occurredAtMs, id, kind)`. The read flag is stored separately in notification_reads, keyed by user and notification identifier, so each participant has private read state. NOTIFICATION_MARK_READ checks participant scope and repeated calls are safe.
 
 Committed order mutations publish `ORDER_CHANGED` to the order's live participants with only `{orderId, status, version, occurredAtMs}`. Changes that affect open marketplace availability publish a generic `MARKETPLACE_CHANGED` hint to other authenticated sessions with only `{occurredAtMs}`. A committed receipt upload publishes `ATTACHMENT_AVAILABLE` only to its live participants with `{orderId, attachmentId, occurredAtMs}`. These events are post-commit hints; clients refresh canonical order, notification, attachment, and chat data after reconnect and do not infer state from event delivery. Per-session item/byte bounds and the existing single writer apply to events; a saturated or slow session is isolated and closed.
 

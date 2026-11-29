@@ -64,7 +64,7 @@ public final class AuthenticationServerApplication {
         BudgetRequestHandler budgets = new BudgetRequestHandler(
                 new BudgetService(database, writes, operations), sessions, events::publishBudgetChanged);
         P1RequestHandler p1 = new P1RequestHandler(
-                new MessagingService(database, operations), new AttachmentService(database, writes, operations),
+                new MessagingService(database, writes, operations), new AttachmentService(database, writes, operations),
                 budgets, sessions, events);
         ApplicationRequestHandler applicationHandler = new ApplicationRequestHandler(
                 handler, new OrderRequestHandler(orders, sessions, events::publishOrderChanged), p1);

@@ -9,6 +9,7 @@ import id.nitipyuk.server.persistence.IdempotencyResult;
 import id.nitipyuk.server.persistence.IdempotencyStore;
 import id.nitipyuk.server.persistence.OperationIdentity;
 import id.nitipyuk.server.persistence.SqliteDatabase;
+import id.nitipyuk.server.persistence.WriteCoordinator;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -28,15 +29,26 @@ public final class MessagingService {
     private static final int MAX_NOTIFICATION_PAGE_SIZE = 10;
 
     private final SqliteDatabase database;
+    private final WriteCoordinator writes;
     private final IdempotencyStore operations;
     private final Clock clock;
 
     public MessagingService(SqliteDatabase database, IdempotencyStore operations) {
-        this(database, operations, Clock.systemUTC());
+        this(database, new WriteCoordinator(database), operations, Clock.systemUTC());
     }
 
     public MessagingService(SqliteDatabase database, IdempotencyStore operations, Clock clock) {
+        this(database, new WriteCoordinator(database), operations, clock);
+    }
+
+    public MessagingService(SqliteDatabase database, WriteCoordinator writes, IdempotencyStore operations) {
+        this(database, writes, operations, Clock.systemUTC());
+    }
+
+    public MessagingService(SqliteDatabase database, WriteCoordinator writes,
+            IdempotencyStore operations, Clock clock) {
         this.database = Objects.requireNonNull(database, "database");
+        this.writes = Objects.requireNonNull(writes, "writes");
         this.operations = Objects.requireNonNull(operations, "operations");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
@@ -158,8 +170,9 @@ public final class MessagingService {
                     for (int index = 1; index <= 10; index++) {
                         statement.setString(index, actorId.toString());
                     }
-                    statement.setInt(11, pageSize);
-                    statement.setLong(12, offset);
+                    statement.setString(11, actorId.toString());
+                    statement.setInt(12, pageSize);
+                    statement.setLong(13, offset);
                     try (ResultSet rows = statement.executeQuery()) {
                         while (rows.next()) {
                             notifications.add(notificationDto(rows));
@@ -173,6 +186,62 @@ public final class MessagingService {
             } catch (SQLException | RuntimeException failure) {
                 rollback(connection, failure);
                 throw failure;
+            }
+        }
+    }
+
+    /** Marks one server-issued notification as read for this authenticated account. Repeated calls are safe. */
+    public void markNotificationRead(UUID actorId, String notificationId) throws SQLException {
+        Objects.requireNonNull(actorId, "actorId");
+        Objects.requireNonNull(notificationId, "notificationId");
+        if (notificationId.isBlank() || notificationId.length() > 45) {
+            throw new MessagingException(ProtocolErrorCode.NOT_FOUND);
+        }
+        long readAt = clock.millis();
+        if (readAt < 0) {
+            throw new SQLException("Notification timestamp must not precede the Unix epoch");
+        }
+        writes.write(connection -> {
+            if (!notificationBelongsToActor(connection, actorId, notificationId)) {
+                throw new MessagingException(ProtocolErrorCode.NOT_FOUND);
+            }
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    INSERT OR IGNORE INTO notification_reads(user_id, notification_id, read_at_ms)
+                    VALUES (?, ?, ?)
+                    """)) {
+                statement.setString(1, actorId.toString());
+                statement.setString(2, notificationId);
+                statement.setLong(3, readAt);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    private static boolean notificationBelongsToActor(
+            Connection connection, UUID actorId, String notificationId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                WITH authorized_orders AS (
+                    SELECT id FROM orders WHERE requester_id = ? OR runner_id = ?
+                ), notification_ids AS (
+                    SELECT h.id AS item_id FROM order_status_history h JOIN authorized_orders o ON o.id = h.order_id
+                    UNION ALL
+                    SELECT m.id FROM messages m JOIN authorized_orders o ON o.id = m.order_id
+                    UNION ALL
+                    SELECT a.id FROM attachments a JOIN authorized_orders o ON o.id = a.order_id
+                    UNION ALL
+                    SELECT b.id || ':PROPOSED' FROM budget_requests b JOIN authorized_orders o ON o.id = b.order_id
+                    UNION ALL
+                    SELECT b.id || ':DECIDED' FROM budget_requests b JOIN authorized_orders o ON o.id = b.order_id
+                        WHERE b.state IN ('APPROVED', 'REJECTED')
+                )
+                SELECT 1 FROM notification_ids WHERE item_id = ? LIMIT 1
+                """)) {
+            statement.setString(1, actorId.toString());
+            statement.setString(2, actorId.toString());
+            statement.setString(3, notificationId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next();
             }
         }
     }
@@ -205,8 +274,10 @@ public final class MessagingService {
 
     private static String notificationQuery() {
         return """
-                SELECT item_id, kind, order_id, public_code, title, actor_display_name,
-                       reason, to_status, message_text, occurred_at_ms
+                SELECT activity.item_id, activity.kind, activity.order_id, activity.public_code,
+                       activity.title, activity.actor_display_name, activity.reason, activity.to_status,
+                       activity.message_text, activity.occurred_at_ms,
+                       CASE WHEN read_state.notification_id IS NULL THEN 0 ELSE 1 END AS is_read
                 FROM (
                   SELECT h.id AS item_id, 'ORDER_STATUS' AS kind, o.id AS order_id,
                          o.public_code, o.title,
@@ -250,7 +321,9 @@ public final class MessagingService {
                   JOIN users requester ON requester.id = o.requester_id
                   WHERE (o.requester_id = ? OR o.runner_id = ?) AND b.state IN ('APPROVED', 'REJECTED')
                 ) activity
-                ORDER BY occurred_at_ms DESC, item_id DESC, kind ASC
+                LEFT JOIN notification_reads read_state
+                  ON read_state.user_id = ? AND read_state.notification_id = activity.item_id
+                ORDER BY activity.occurred_at_ms DESC, activity.item_id DESC, activity.kind ASC
                 LIMIT ? OFFSET ?
                 """;
     }
@@ -273,6 +346,7 @@ public final class MessagingService {
         };
         notification.addProperty("summary", summary);
         notification.addProperty("occurredAtMs", row.getLong("occurred_at_ms"));
+        notification.addProperty("read", row.getInt("is_read") != 0);
         return notification;
     }
 

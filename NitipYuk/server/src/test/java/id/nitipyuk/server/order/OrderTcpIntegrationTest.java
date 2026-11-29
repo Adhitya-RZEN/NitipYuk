@@ -159,6 +159,42 @@ class OrderTcpIntegrationTest {
     }
 
     @Test
+    void dashboardSummaryUsesOneAuthenticatedServerCountAcrossOrderChanges() throws Exception {
+        try (Fixture fixture = new Fixture(temporaryDirectory.resolve("dashboard-summary.sqlite"));
+                Peer requester = fixture.peer("requester"); Peer runner = fixture.peer("runner");
+                Peer observer = fixture.peer("outsider")) {
+            assertSummary(requester, 0, 0, 0);
+            assertSummary(runner, 0, 0, 0);
+
+            UUID orderId = create(requester, fixture.clock.millis() + 60_000);
+            assertSummary(requester, 1, 0, 1);
+            assertSummary(runner, 0, 0, 1);
+            assertSummary(observer, 0, 0, 1);
+
+            JsonObject accept = fields("orderId", orderId.toString());
+            accept.addProperty("expectedVersion", 1);
+            success(runner.request(OrderActions.ORDER_ACCEPT, UUID.randomUUID(), accept));
+            assertSummary(requester, 1, 0, 0);
+            assertSummary(runner, 0, 1, 0);
+
+            JsonObject cancel = fields("orderId", orderId.toString());
+            cancel.addProperty("expectedVersion", 2);
+            cancel.addProperty("reason", "Tidak dapat melanjutkan titipan");
+            success(runner.request(OrderActions.ORDER_CANCEL, UUID.randomUUID(), cancel));
+            assertSummary(requester, 0, 0, 0);
+            assertSummary(runner, 0, 0, 0);
+        }
+    }
+
+    private static void assertSummary(Peer peer, long requested, long helped, long available) throws Exception {
+        JsonObject response = success(peer.request(OrderActions.DASHBOARD_SUMMARY, null, new JsonObject()));
+        assertEquals(Set.of("requestedActive", "helpedActive", "available"), response.keySet());
+        assertEquals(requested, response.get("requestedActive").getAsLong());
+        assertEquals(helped, response.get("helpedActive").getAsLong());
+        assertEquals(available, response.get("available").getAsLong());
+    }
+
+    @Test
     void concurrentClaimsHaveExactlyOneCommittedRunnerAndMatchingAuditRows() throws Exception {
         try (Fixture fixture = new Fixture(temporaryDirectory.resolve("accept-race.sqlite"));
                 Peer requester = fixture.peer("requester"); Peer firstRunner = fixture.peer("runner");

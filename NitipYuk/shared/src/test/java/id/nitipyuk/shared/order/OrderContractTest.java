@@ -17,7 +17,7 @@ class OrderContractTest {
     @Test
     void exposesOnlyTheDocumentedP0Actions() {
         assertEquals(Set.of("ORDER_LIST", "ORDER_GET", "MY_ORDERS", "ORDER_HISTORY", "OPERATION_STATUS",
-                "ORDER_CREATE", "ORDER_UPDATE", "ORDER_ACCEPT", "ORDER_CANCEL", "ORDER_TRANSITION",
+                "DASHBOARD_SUMMARY", "ORDER_CREATE", "ORDER_UPDATE", "ORDER_ACCEPT", "ORDER_CANCEL", "ORDER_TRANSITION",
                 "ORDER_CONFIRM"), OrderActions.ALL);
     }
 

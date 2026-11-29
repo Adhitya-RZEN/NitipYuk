@@ -1,6 +1,7 @@
 package id.nitipyuk.server.persistence;
 
 import id.nitipyuk.server.security.PasswordHash;
+import id.nitipyuk.shared.auth.ProfileUpdate;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -56,7 +57,8 @@ public final class UserAccountRepository {
         Objects.requireNonNull(id, "id");
         try (Connection connection = database.openConnection();
                 PreparedStatement statement = connection.prepareStatement("""
-                        SELECT username_norm, display_name, created_at_ms
+                        SELECT username_norm, display_name, created_at_ms, university, faculty, department,
+                               study_program, entry_year, bio
                         FROM users WHERE id = ?
                         """)) {
             statement.setString(1, id.toString());
@@ -77,7 +79,8 @@ public final class UserAccountRepository {
         String normalizedUsername = normalizeUsername(username);
         try (Connection connection = database.openConnection();
                 PreparedStatement statement = connection.prepareStatement("""
-                        SELECT id, username_norm, display_name, created_at_ms, password_hash
+                        SELECT id, username_norm, display_name, created_at_ms, password_hash,
+                               university, faculty, department, study_program, entry_year, bio
                         FROM users WHERE username_norm = ?
                         """)) {
             statement.setString(1, normalizedUsername);
@@ -97,9 +100,10 @@ public final class UserAccountRepository {
         long timestamp = epochMillis(now);
         return writes.write(connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
-                    UPDATE users SET display_name = ?, updated_at_ms = MAX(updated_at_ms, ?)
+                        UPDATE users SET display_name = ?, updated_at_ms = MAX(updated_at_ms, ?)
                     WHERE id = ?
-                    RETURNING username_norm, display_name, created_at_ms
+                        RETURNING username_norm, display_name, created_at_ms, university, faculty, department,
+                                  study_program, entry_year, bio
                     """)) {
                 statement.setString(1, normalized);
                 statement.setLong(2, timestamp);
@@ -111,9 +115,47 @@ public final class UserAccountRepository {
         });
     }
 
+    public Optional<UserAccount> updateProfile(UUID id, ProfileUpdate profile, Instant now) throws SQLException {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(profile, "profile");
+        Objects.requireNonNull(now, "now");
+        String displayName = normalizeDisplayName(profile.displayName());
+        long timestamp = epochMillis(now);
+        return writes.write(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE users SET display_name = ?, university = ?, faculty = ?, department = ?,
+                        study_program = ?, entry_year = ?, bio = ?, updated_at_ms = MAX(updated_at_ms, ?)
+                    WHERE id = ?
+                    RETURNING username_norm, display_name, created_at_ms, university, faculty, department,
+                              study_program, entry_year, bio
+                    """)) {
+                statement.setString(1, displayName);
+                statement.setString(2, profile.university());
+                statement.setString(3, profile.faculty());
+                statement.setString(4, profile.department());
+                statement.setString(5, profile.studyProgram());
+                if (profile.entryYear() == null) {
+                    statement.setNull(6, java.sql.Types.INTEGER);
+                } else {
+                    statement.setInt(6, profile.entryYear());
+                }
+                statement.setString(7, profile.bio());
+                statement.setLong(8, timestamp);
+                statement.setString(9, id.toString());
+                try (ResultSet result = statement.executeQuery()) {
+                    return result.next() ? Optional.of(readAccount(id, result)) : Optional.empty();
+                }
+            }
+        });
+    }
+
     private static UserAccount readAccount(UUID id, ResultSet result) throws SQLException {
+        int year = result.getInt("entry_year");
+        Integer entryYear = result.wasNull() ? null : year;
         return new UserAccount(id, result.getString("username_norm"), result.getString("display_name"),
-                Instant.ofEpochMilli(result.getLong("created_at_ms")));
+                Instant.ofEpochMilli(result.getLong("created_at_ms")), result.getString("university"),
+                result.getString("faculty"), result.getString("department"), result.getString("study_program"),
+                entryYear, result.getString("bio"));
     }
 
     public static String normalizeUsername(String username) {

@@ -60,6 +60,7 @@ public final class P1RequestHandler implements TcpRequestHandler {
                 case P1Actions.MESSAGE_SEND -> json(sendMessage(connectionId, actorId, request));
                 case P1Actions.MESSAGE_LIST -> json(listMessages(actorId, request));
                 case P1Actions.NOTIFICATION_LIST -> json(listNotifications(actorId, request));
+                case P1Actions.NOTIFICATION_MARK_READ -> json(markNotificationRead(actorId, request, binaryContent));
                 case P1Actions.ATTACHMENT_UPLOAD -> upload(connectionId, actorId, request, binaryContent);
                 case P1Actions.ATTACHMENT_DOWNLOAD -> download(actorId, request);
                 case P1Actions.BUDGET_GET, P1Actions.BUDGET_PROPOSE, P1Actions.BUDGET_DECIDE -> {
@@ -121,6 +122,19 @@ public final class P1RequestHandler implements TcpRequestHandler {
         JsonObject payload = request.payload();
         requireFields(payload, Set.of("page", "pageSize"));
         return messages.listNotifications(actorId, page(payload), pageSize(payload, 10)).payload();
+    }
+
+    private JsonObject markNotificationRead(UUID actorId, ProtocolEnvelope request, byte[] binaryContent)
+            throws Exception {
+        if (request.operationId() != null || binaryContent != null) {
+            throw invalidRequest();
+        }
+        JsonObject payload = request.payload();
+        requireFields(payload, Set.of("notificationId"));
+        messages.markNotificationRead(actorId, string(payload, "notificationId", 45));
+        JsonObject result = new JsonObject();
+        result.addProperty("read", true);
+        return result;
     }
 
     private TcpRequestResult upload(UUID connectionId, UUID actorId, ProtocolEnvelope request, byte[] content)

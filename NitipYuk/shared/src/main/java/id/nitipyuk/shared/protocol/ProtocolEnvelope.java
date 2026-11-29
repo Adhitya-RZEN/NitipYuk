@@ -26,6 +26,7 @@ public record ProtocolEnvelope(
         ProtocolError error) {
 
     private static final Gson GSON = new GsonBuilder().create();
+    private static final Gson SERIALIZER = new GsonBuilder().serializeNulls().create();
 
     public ProtocolEnvelope {
         if (version != 1) {
@@ -94,7 +95,18 @@ public record ProtocolEnvelope(
     }
 
     public byte[] toJsonBytes() throws IOException {
-        byte[] json = GSON.toJson(this).getBytes(StandardCharsets.UTF_8);
+        JsonObject envelope = new JsonObject();
+        envelope.addProperty("version", version);
+        envelope.addProperty("type", type.name());
+        if (requestId != null) envelope.addProperty("requestId", requestId);
+        if (operationId != null) envelope.addProperty("operationId", operationId);
+        if (action != null) envelope.addProperty("action", action);
+        if (event != null) envelope.addProperty("event", event);
+        if (payload != null) envelope.add("payload", payload.deepCopy());
+        if (success != null) envelope.addProperty("success", success);
+        if (error != null) envelope.add("error", SERIALIZER.toJsonTree(error));
+
+        byte[] json = SERIALIZER.toJson(envelope).getBytes(StandardCharsets.UTF_8);
         if (json.length > FrameCodec.MAX_JSON_PAYLOAD_BYTES) {
             throw new IOException("JSON envelope exceeds the supported payload size");
         }

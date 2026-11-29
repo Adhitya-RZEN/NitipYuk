@@ -35,6 +35,8 @@ Use JUnit Jupiter for pure logic, framing, persistence, actual TCP integration, 
 | AT-10 | session-bound identity; cross-account payload forgery/authorization tests |
 | AT-11 | receipt integrity (AC-16) |
 | AT-12 | JavaFX UI thread isolation (AC-13) |
+| AT-13 | Dashboard totals derive from one server-side read snapshot and refresh on participant order-change events |
+| AT-14 | Nullable profile-field migration preserves existing users; server validation and owner-only profile access hold |
 
 Additional verification: verify password hash format and no plaintext/logging; PBKDF2 performance measured independently; SQL parameterization/constraints; normal server shutdown; order totals overflow and deadline boundary; budget P1 approval/reject/duplicate/authorization; binary frame max limits and invalid image; runtime screenshots at available screen bounds/scaling; keyboard focus and contrast; jpackage application image on clean Windows; LAN multi-machine with private network only. AC-07 p95<=1 s for ordinary core requests, measured with documented workload; separate login/hash/file timing. NFR-03 target only if P1 implemented. Mark manual tests NOT RUN if infrastructure/participants unavailable; do not claim PASS.
 

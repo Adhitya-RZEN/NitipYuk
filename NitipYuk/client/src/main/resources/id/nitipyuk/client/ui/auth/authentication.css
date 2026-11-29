@@ -480,3 +480,185 @@
 }
 
 .market-cost-panel { -fx-border-color: #AAA6EF; }
+
+.account-topbar {
+    -fx-padding: 8px 28px;
+    -fx-min-height: 72px;
+    -fx-background-color: #F8F6F1;
+    -fx-border-color: transparent transparent #D8D3C9 transparent;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.account-topbar .brand-holder {
+    -fx-padding: 0;
+}
+
+.account-navigation {
+    -fx-spacing: 4px;
+    -fx-alignment: center-right;
+}
+
+.account-navigation .nav-item {
+    -fx-min-height: 44px;
+    -fx-min-width: 40px;
+    -fx-padding: 9px 10px;
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-border-color: transparent transparent transparent transparent;
+    -fx-border-radius: 0;
+    -fx-graphic-text-gap: 7px;
+    -fx-text-fill: #33322F;
+}
+
+.account-navigation .nav-item:hover {
+    -fx-background-color: #F0EDE6;
+    -fx-text-fill: #3C30BD;
+}
+
+.account-navigation .nav-item.active {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent #4D46D4 transparent;
+    -fx-border-width: 0 0 2px 0;
+    -fx-text-fill: #3C30BD;
+}
+
+.account-navigation .nav-item.active:focused {
+    -fx-background-color: #F0EDE6;
+    -fx-border-color: #665FE1;
+    -fx-border-width: 2px;
+}
+
+.account-navigation .nav-item:focused {
+    -fx-background-color: #F4F1EA;
+    -fx-border-color: #665FE1;
+    -fx-border-width: 2px;
+    -fx-border-radius: 4px;
+}
+
+.account-navigation.compact .nav-item {
+    -fx-min-width: 42px;
+    -fx-padding: 9px 8px;
+}
+
+.account-navigation .logout-nav {
+    -fx-border-color: transparent transparent transparent #D8D3C9;
+    -fx-border-width: 0 0 0 1px;
+    -fx-padding: 9px 12px 9px 16px;
+}
+
+.account-navigation.compact .logout-nav {
+    -fx-padding: 9px 8px 9px 12px;
+}
+
+.auth-status-bar {
+    -fx-background-color: #F8F6F1;
+    -fx-border-color: #D8D3C9 transparent transparent transparent;
+}
+
+.profile-page {
+    -fx-padding: 4px 0 20px 0;
+    -fx-background-color: transparent;
+}
+
+.profile-grid {
+    -fx-padding: 8px 0;
+}
+
+.profile-bio {
+    -fx-pref-height: 92px;
+    -fx-min-height: 92px;
+    -fx-padding: 10px 12px;
+}
+
+.profile-bio .content {
+    -fx-background-color: #FDFCF9;
+}
+
+.message-split-pane {
+    -fx-min-height: 460px;
+    -fx-alignment: top-left;
+}
+
+.message-list-panel {
+    -fx-padding: 0 16px 0 0;
+    -fx-border-color: transparent #D8D3C9 transparent transparent;
+    -fx-border-width: 0 1px 0 0;
+}
+
+.message-order-list {
+    -fx-spacing: 0;
+}
+
+.message-order-card {
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-border-color: transparent transparent #D8D3C9 transparent;
+    -fx-border-width: 0 0 1px 0;
+    -fx-border-radius: 0;
+    -fx-padding: 13px 8px;
+}
+
+.message-order-card:hover {
+    -fx-background-color: #F2EFE8;
+    -fx-border-color: transparent transparent #BDB8FF transparent;
+}
+
+.message-order-card.selected {
+    -fx-background-color: #EFEFFF;
+    -fx-border-color: transparent transparent #4D46D4 transparent;
+    -fx-border-width: 0 0 2px 0;
+}
+
+.message-order-card:focused {
+    -fx-border-color: #665FE1;
+    -fx-border-width: 2px;
+}
+
+.message-history {
+    -fx-padding: 14px;
+    -fx-background-color: #F1EEE7;
+    -fx-background-radius: 4px;
+}
+
+.notification-card {
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-border-color: transparent transparent #D8D3C9 transparent;
+    -fx-border-radius: 0;
+    -fx-border-width: 0 0 1px 3px;
+    -fx-padding: 16px 14px 16px 18px;
+}
+
+.notification-card.notification-order { -fx-border-color: transparent transparent #D8D3C9 #665FE1; }
+.notification-card.notification-message { -fx-border-color: transparent transparent #D8D3C9 #4D46D4; }
+.notification-card.notification-receipt { -fx-border-color: transparent transparent #D8D3C9 #157347; }
+.notification-card.notification-budget { -fx-border-color: transparent transparent #D8D3C9 #92520F; }
+
+.notification-card.notification-unread { -fx-background-color: #F2EFE8; }
+.notification-card.notification-read { -fx-background-color: transparent; }
+
+.notification-card:hover {
+    -fx-background-color: #F2EFE8;
+}
+
+.notification-kind {
+    -fx-padding: 0;
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-text-fill: #586379;
+    -fx-font-size: 12px;
+    -fx-font-weight: 700;
+}
+
+.notification-kind.notification-order { -fx-text-fill: #3C30BD; }
+.notification-kind.notification-message { -fx-text-fill: #2620A4; }
+.notification-kind.notification-receipt { -fx-text-fill: #157347; }
+.notification-kind.notification-budget { -fx-text-fill: #70440D; }
+
+.notification-status-read, .notification-status-unread {
+    -fx-font-size: 11px;
+    -fx-font-weight: 700;
+}
+
+.notification-status-read { -fx-text-fill: #657087; }
+.notification-status-unread { -fx-text-fill: #3C30BD; }

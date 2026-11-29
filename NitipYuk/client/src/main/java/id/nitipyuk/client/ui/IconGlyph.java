@@ -15,6 +15,9 @@ public final class IconGlyph extends Group {
     private static final String SETTINGS = "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-1.5 2.6-.2-.1a1.6 1.6 0 0 0-1.8.1l-.2.1h-3l-.1-.2a1.6 1.6 0 0 0-1.5-.9 1.6 1.6 0 0 0-1.5.9l-.1.2H7l-.1-.2a1.6 1.6 0 0 0-1.5-.9 1.6 1.6 0 0 0-.8.2l-.2.1-1.5-2.6.2-.2a1.6 1.6 0 0 0 .3-1.8l-.1-.2v-3l.2-.1a1.6 1.6 0 0 0 .9-1.5 1.6 1.6 0 0 0-.9-1.5l-.2-.1 1.5-2.6.2.1a1.6 1.6 0 0 0 1.8-.1l.2-.1h3l.1.2a1.6 1.6 0 0 0 1.5.9 1.6 1.6 0 0 0 1.5-.9l.1-.2h3l.1.2a1.6 1.6 0 0 0 1.5.9c.3 0 .6-.1.8-.2l.2-.1 1.5 2.6-.2.2a1.6 1.6 0 0 0-.3 1.8l.1.2v3l-.2.1a1.6 1.6 0 0 0-.9 1.5c0 .3.1.6.2.8z";
     private static final String PLUS = "M12 5v14 M5 12h14";
     private static final String BAG = "M5 8h14l1 13H4z M8 8a4 4 0 0 1 8 0";
+    private static final String CHAT = "M4 5h16v11H8l-4 4z M7 9h10 M7 12h7";
+    private static final String BELL = "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4";
+    private static final String USER = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0";
 
     public IconGlyph(String name, String color) {
         SVGPath path = new SVGPath();
@@ -27,6 +30,9 @@ public final class IconGlyph extends Group {
             case "settings" -> SETTINGS;
             case "plus" -> PLUS;
             case "bag" -> BAG;
+            case "chat" -> CHAT;
+            case "bell" -> BELL;
+            case "user" -> USER;
             default -> throw new IllegalArgumentException("Unknown icon: " + name);
         });
         path.setFill(Color.TRANSPARENT);

@@ -1,11 +1,15 @@
 package id.nitipyuk.shared.protocol;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonParser;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProtocolEnvelopeTest {
     @Test
@@ -32,6 +36,26 @@ class ProtocolEnvelopeTest {
                 "PING",
                 new ProtocolError(ProtocolErrorCode.INVALID_REQUEST, "Permintaan tidak valid."));
 
+        assertEquals(response, ProtocolEnvelope.fromJsonBytes(response.toJsonBytes()));
+    }
+
+    @Test
+    void keepsExplicitNullPayloadPropertiesAndOmitsAbsentEnvelopeFields() throws Exception {
+        JsonObject payload = new JsonObject();
+        payload.add("university", JsonNull.INSTANCE);
+        payload.addProperty("displayName", "Nama Uji");
+        ProtocolEnvelope response = ProtocolEnvelope.success(
+                "00000000-0000-0000-0000-000000000001", "PROFILE_GET", payload);
+
+        JsonObject encoded = JsonParser.parseString(new String(response.toJsonBytes(), StandardCharsets.UTF_8))
+                .getAsJsonObject();
+        JsonObject encodedPayload = encoded.getAsJsonObject("payload");
+
+        assertTrue(encodedPayload.has("university"));
+        assertTrue(encodedPayload.get("university").isJsonNull());
+        assertFalse(encoded.has("operationId"));
+        assertFalse(encoded.has("event"));
+        assertFalse(encoded.has("error"));
         assertEquals(response, ProtocolEnvelope.fromJsonBytes(response.toJsonBytes()));
     }
 

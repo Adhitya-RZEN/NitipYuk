@@ -25,11 +25,14 @@ import id.nitipyuk.server.security.PasswordHash;
 import id.nitipyuk.server.security.PasswordHasher;
 import id.nitipyuk.server.security.Session;
 import id.nitipyuk.server.security.SessionRegistry;
+import id.nitipyuk.shared.auth.ProfileUpdate;
 import id.nitipyuk.shared.auth.UserProfile;
 import id.nitipyuk.shared.protocol.ProtocolEnvelope;
 import java.security.GeneralSecurityException;
+import java.text.Normalizer;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Year;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
@@ -41,6 +44,8 @@ import java.util.concurrent.Semaphore;
 public final class AuthenticationRequestHandler implements TcpRequestHandler {
     static final int MAX_PASSWORD_WORK = 4;
     private static final int MAX_INPUT_LENGTH = 1_024;
+    private static final Set<String> PROFILE_FIELDS = Set.of(
+            "displayName", "university", "faculty", "department", "studyProgram", "entryYear", "bio");
 
     private final UserAccountRepository accounts;
     private final PasswordHasher hasher;
@@ -179,10 +184,19 @@ public final class AuthenticationRequestHandler implements TcpRequestHandler {
     }
 
     private JsonObject updateProfile(UUID connectionId, JsonObject payload) throws TcpRequestException, SQLException {
-        requireFields(payload, Set.of("displayName"));
         UUID actorId = authenticatedActor(connectionId);
         String displayName = normalizedDisplayName(text(payload, "displayName"));
-        return currentProfile(connectionId, accounts.updateDisplayName(actorId, displayName, clock.instant()));
+        if (payload.keySet().equals(Set.of("displayName"))) {
+            return currentProfile(connectionId, accounts.updateDisplayName(actorId, displayName, clock.instant()));
+        }
+        requireFields(payload, PROFILE_FIELDS);
+        ProfileUpdate update = new ProfileUpdate(displayName,
+                optionalProfileText(payload, "university", 120, false),
+                optionalProfileText(payload, "faculty", 120, false),
+                optionalProfileText(payload, "department", 120, false),
+                optionalProfileText(payload, "studyProgram", 120, false),
+                optionalEntryYear(payload), optionalProfileText(payload, "bio", 280, true));
+        return currentProfile(connectionId, accounts.updateProfile(actorId, update, clock.instant()));
     }
 
     private JsonObject currentProfile(UUID connectionId, Optional<UserAccount> account) throws TcpRequestException {
@@ -254,14 +268,92 @@ public final class AuthenticationRequestHandler implements TcpRequestHandler {
     }
 
     private static JsonObject profileResponse(UserAccount account) {
-        UserProfile profile = new UserProfile(account.id(), account.normalizedUsername(), account.displayName());
+        UserProfile profile = new UserProfile(account.id(), account.normalizedUsername(), account.displayName(),
+                account.university(), account.faculty(), account.department(), account.studyProgram(),
+                account.entryYear(), account.bio());
         JsonObject profileJson = new JsonObject();
         profileJson.addProperty("id", profile.id().toString());
         profileJson.addProperty("username", profile.username());
         profileJson.addProperty("displayName", profile.displayName());
+        addOptional(profileJson, "university", profile.university());
+        addOptional(profileJson, "faculty", profile.faculty());
+        addOptional(profileJson, "department", profile.department());
+        addOptional(profileJson, "studyProgram", profile.studyProgram());
+        if (profile.entryYear() == null) {
+            profileJson.add("entryYear", com.google.gson.JsonNull.INSTANCE);
+        } else {
+            profileJson.addProperty("entryYear", profile.entryYear());
+        }
+        addOptional(profileJson, "bio", profile.bio());
         JsonObject response = new JsonObject();
         response.add("profile", profileJson);
         return response;
+    }
+
+    private static String optionalProfileText(JsonObject payload, String field, int maxCodePoints, boolean multiline)
+            throws TcpRequestException {
+        JsonElement value = payload.get(field);
+        if (value == null) {
+            throw invalidRequest();
+        }
+        if (value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw invalidRequest();
+        }
+        String raw = value.getAsString();
+        if (raw.length() > MAX_INPUT_LENGTH) {
+            throw invalidRequest();
+        }
+        String normalized = Normalizer.normalize(raw.replace("\r\n", "\n").replace('\r', '\n').strip(),
+                Normalizer.Form.NFKC);
+        if (normalized.isBlank()) {
+            return null;
+        }
+        int length = normalized.codePointCount(0, normalized.length());
+        if (length > maxCodePoints || normalized.codePoints().anyMatch(point ->
+                point >= Character.MIN_SURROGATE && point <= Character.MAX_SURROGATE
+                        || Character.isISOControl(point) && !(multiline && point == '\n'))) {
+            throw invalidRequest();
+        }
+        return normalized;
+    }
+
+    private Integer optionalEntryYear(JsonObject payload) throws TcpRequestException {
+        JsonElement value = payload.get("entryYear");
+        if (value == null) {
+            throw invalidRequest();
+        }
+        if (value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+            throw invalidRequest();
+        }
+        String encoded = value.getAsString();
+        if (!encoded.matches("[0-9]{4}")) {
+            throw invalidRequest();
+        }
+        int year;
+        try {
+            year = Integer.parseInt(encoded);
+        } catch (NumberFormatException exception) {
+            throw invalidRequest();
+        }
+        int latest = Year.now(clock).getValue() + 1;
+        if (year < 1900 || year > latest) {
+            throw invalidRequest();
+        }
+        return year;
+    }
+
+    private static void addOptional(JsonObject json, String key, String value) {
+        if (value == null) {
+            json.add(key, com.google.gson.JsonNull.INSTANCE);
+        } else {
+            json.addProperty(key, value);
+        }
     }
 
     private static TcpRequestException invalidRequest() {

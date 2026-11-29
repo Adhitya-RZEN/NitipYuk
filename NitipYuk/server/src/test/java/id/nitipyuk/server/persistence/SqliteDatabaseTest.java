@@ -36,9 +36,46 @@ class SqliteDatabaseTest {
 
         SqliteDatabase reopened = new SqliteDatabase(path);
         UserAccountRepository reopenedAccounts = new UserAccountRepository(reopened, new WriteCoordinator(reopened));
-        assertEquals(3, reopened.currentSchemaVersion());
+        assertEquals(5, reopened.currentSchemaVersion());
         assertEquals(TEST_HASH.encoded(), reopenedAccounts.findPasswordHash("NITIP.YUK").orElseThrow().encoded());
         assertEquals("nitip.yuk", reopenedAccounts.findById(accountId).orElseThrow().normalizedUsername());
+    }
+
+    @Test
+    void migratesVersionThreeAccountsWithoutChangingTheirIdentityOrPassword() throws Exception {
+        Path path = temporaryDirectory.resolve("legacy-v3.sqlite");
+        UUID accountId = UUID.randomUUID();
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path);
+                Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE schema_version (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                    + "version INTEGER NOT NULL CHECK(version >= 0)) STRICT");
+            statement.execute("INSERT INTO schema_version(singleton, version) VALUES(1, 3)");
+            statement.execute("CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL, username_norm TEXT NOT NULL UNIQUE, "
+                    + "display_name TEXT NOT NULL, password_hash TEXT NOT NULL, created_at_ms INTEGER NOT NULL, "
+                    + "updated_at_ms INTEGER NOT NULL) STRICT");
+        }
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path);
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO users(id, username_norm, display_name, password_hash, created_at_ms, updated_at_ms) "
+                                + "VALUES (?, ?, ?, ?, ?, ?)")) {
+            statement.setString(1, accountId.toString());
+            statement.setString(2, "legacy.user");
+            statement.setString(3, "Legacy User");
+            statement.setString(4, TEST_HASH.encoded());
+            statement.setLong(5, 10);
+            statement.setLong(6, 20);
+            statement.executeUpdate();
+        }
+
+        SqliteDatabase migrated = new SqliteDatabase(path);
+        UserAccountRepository.LoginAccount account = new UserAccountRepository(migrated,
+                new WriteCoordinator(migrated)).findForLogin("legacy.user").orElseThrow();
+        assertEquals(5, migrated.currentSchemaVersion());
+        assertEquals(accountId, account.user().id());
+        assertEquals("Legacy User", account.user().displayName());
+        assertEquals(TEST_HASH.encoded(), account.passwordHash().encoded());
+        assertEquals(null, account.user().university());
+        assertEquals(null, account.user().entryYear());
     }
 
     @Test

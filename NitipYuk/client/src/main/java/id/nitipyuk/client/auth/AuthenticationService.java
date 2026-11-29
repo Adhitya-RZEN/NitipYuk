@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import id.nitipyuk.client.network.TcpClient;
 import id.nitipyuk.client.network.TcpClientConfig;
 import id.nitipyuk.shared.auth.AuthActions;
+import id.nitipyuk.shared.auth.ProfileUpdate;
 import id.nitipyuk.shared.auth.UserProfile;
 import id.nitipyuk.shared.protocol.ProtocolEnvelope;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
@@ -119,6 +120,25 @@ public final class AuthenticationService implements AutoCloseable {
             return request(AuthActions.PROFILE_UPDATE, () -> {
                 JsonObject payload = new JsonObject();
                 payload.addProperty("displayName", displayName);
+                return payload;
+            }, AuthenticationService::profile);
+        }
+
+        public CompletableFuture<UserProfile> updateProfile(ProfileUpdate update) {
+            Objects.requireNonNull(update, "update");
+            return request(AuthActions.PROFILE_UPDATE, () -> {
+                JsonObject payload = new JsonObject();
+                payload.addProperty("displayName", update.displayName());
+                addOptional(payload, "university", update.university());
+                addOptional(payload, "faculty", update.faculty());
+                addOptional(payload, "department", update.department());
+                addOptional(payload, "studyProgram", update.studyProgram());
+                if (update.entryYear() == null) {
+                    payload.add("entryYear", com.google.gson.JsonNull.INSTANCE);
+                } else {
+                    payload.addProperty("entryYear", update.entryYear());
+                }
+                addOptional(payload, "bio", update.bio());
                 return payload;
             }, AuthenticationService::profile);
         }
@@ -252,7 +272,8 @@ public final class AuthenticationService implements AutoCloseable {
             throw invalidReply();
         }
         JsonObject profile = model.getAsJsonObject();
-        if (!profile.keySet().equals(Set.of("id", "username", "displayName"))) {
+        if (!profile.keySet().equals(Set.of("id", "username", "displayName", "university", "faculty",
+                "department", "studyProgram", "entryYear", "bio"))) {
             throw invalidReply();
         }
         try {
@@ -264,7 +285,11 @@ public final class AuthenticationService implements AutoCloseable {
                 throw invalidReply();
             }
             AuthInput.displayName(displayName);
-            return new UserProfile(id, username, displayName);
+            Integer entryYear = optionalInteger(profile, "entryYear");
+            return new UserProfile(id, username, displayName,
+                    optionalString(profile, "university"), optionalString(profile, "faculty"),
+                    optionalString(profile, "department"), optionalString(profile, "studyProgram"),
+                    entryYear, optionalString(profile, "bio"));
         } catch (IllegalArgumentException ignored) {
             throw invalidReply();
         }
@@ -276,6 +301,44 @@ public final class AuthenticationService implements AutoCloseable {
             throw invalidReply();
         }
         return value.getAsString();
+    }
+
+    private static String optionalString(JsonObject payload, String name) {
+        JsonElement value = payload.get(name);
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw invalidReply();
+        }
+        return value.getAsString();
+    }
+
+    private static Integer optionalInteger(JsonObject payload, String name) {
+        JsonElement value = payload.get(name);
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+            throw invalidReply();
+        }
+        try {
+            int parsed = Integer.parseInt(value.getAsString());
+            if (!Integer.toString(parsed).equals(value.getAsString())) {
+                throw invalidReply();
+            }
+            return parsed;
+        } catch (NumberFormatException exception) {
+            throw invalidReply();
+        }
+    }
+
+    private static void addOptional(JsonObject payload, String key, String value) {
+        if (value == null) {
+            payload.add(key, com.google.gson.JsonNull.INSTANCE);
+        } else {
+            payload.addProperty(key, value);
+        }
     }
 
     private static CompletionException invalidReply() {

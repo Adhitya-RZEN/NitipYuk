@@ -16,14 +16,20 @@ public final class SqliteDatabase {
 
     private final Path path;
     private final String jdbcUrl;
+    private final ConnectionConfigurer connectionConfigurer;
     private final ReentrantLock writerLock = new ReentrantLock(true);
     private final ThreadLocal<Boolean> writeActive = ThreadLocal.withInitial(() -> false);
 
     public SqliteDatabase(Path path) throws SQLException {
+        this(path, connection -> { });
+    }
+
+    SqliteDatabase(Path path, ConnectionConfigurer connectionConfigurer) throws SQLException {
         this.path = Objects.requireNonNull(path, "path").toAbsolutePath().normalize();
         if (this.path.toString().isBlank()) {
             throw new IllegalArgumentException("Database path is required");
         }
+        this.connectionConfigurer = Objects.requireNonNull(connectionConfigurer, "connectionConfigurer");
         jdbcUrl = "jdbc:sqlite:" + this.path;
         initializeSchema();
     }
@@ -35,9 +41,12 @@ public final class SqliteDatabase {
     /** Returns a configured connection; callers must close it promptly and never retain it across I/O. */
     public Connection openConnection() throws SQLException {
         Connection connection = DriverManager.getConnection(jdbcUrl);
-        try (Statement statement = connection.createStatement()) {
-            statement.execute("PRAGMA foreign_keys = ON");
-            statement.execute("PRAGMA busy_timeout = " + BUSY_TIMEOUT_MILLIS);
+        try {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("PRAGMA foreign_keys = ON");
+                statement.execute("PRAGMA busy_timeout = " + BUSY_TIMEOUT_MILLIS);
+            }
+            connectionConfigurer.configure(connection);
             return connection;
         } catch (SQLException exception) {
             try {
@@ -75,6 +84,11 @@ public final class SqliteDatabase {
         } else {
             writeActive.remove();
         }
+    }
+
+    @FunctionalInterface
+    interface ConnectionConfigurer {
+        void configure(Connection connection) throws SQLException;
     }
 
     private void initializeSchema() throws SQLException {

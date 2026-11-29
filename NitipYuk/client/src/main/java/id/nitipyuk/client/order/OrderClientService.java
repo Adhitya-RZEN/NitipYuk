@@ -7,6 +7,7 @@ import com.google.gson.JsonPrimitive;
 import id.nitipyuk.client.auth.AuthenticationService;
 import id.nitipyuk.client.auth.ServerEndpoint;
 import id.nitipyuk.shared.order.OrderActions;
+import id.nitipyuk.shared.order.DashboardSummary;
 import id.nitipyuk.shared.order.OrderHistoryEntry;
 import id.nitipyuk.shared.order.OrderListItem;
 import id.nitipyuk.shared.order.OrderStatus;
@@ -52,6 +53,15 @@ public final class OrderClientService {
         payload.addProperty("scope", Objects.requireNonNull(scope, "scope").name());
         payload.addProperty("statusGroup", Objects.requireNonNull(statusGroup, "statusGroup").name());
         return read(OrderActions.MY_ORDERS, payload, "orders", OrderClientService::listItem);
+    }
+
+    public CompletableFuture<DashboardSummary> dashboardSummary() {
+        return connection.requestJson(OrderActions.DASHBOARD_SUMMARY, new JsonObject()).thenApply(response -> {
+            requireKeys(response, Set.of("requestedActive", "helpedActive", "available"),
+                    Set.of("requestedActive", "helpedActive", "available"));
+            return new DashboardSummary(longValue(response.get("requestedActive")),
+                    longValue(response.get("helpedActive")), longValue(response.get("available")));
+        });
     }
 
     public CompletableFuture<OrderSummary> detail(UUID orderId) {

@@ -7,7 +7,10 @@
 <?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.control.Separator?>
 <?import javafx.scene.control.TextField?>
+<?import javafx.scene.control.TextArea?>
 <?import javafx.scene.layout.BorderPane?>
+<?import javafx.scene.layout.ColumnConstraints?>
+<?import javafx.scene.layout.GridPane?>
 <?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.Region?>
 <?import javafx.scene.layout.StackPane?>
@@ -114,30 +117,21 @@
                 </content>
             </ScrollPane>
             <BorderPane fx:id="accountShell" managed="false" visible="false" styleClass="app-shell">
-                <left>
-                    <VBox fx:id="sidebar" prefWidth="240" minWidth="240" maxWidth="240" styleClass="sidebar">
+                <top>
+                    <HBox spacing="18" alignment="CENTER_LEFT" styleClass="account-topbar">
                         <StackPane fx:id="sidebarBrand" styleClass="brand-holder"/>
-                        <Separator styleClass="sidebar-divider"/>
-                        <VBox fx:id="workspaceNav" spacing="4" styleClass="auth-navigation">
-                            <Button fx:id="homeNav" text="Beranda" onAction="#openHome"
-                                    maxWidth="Infinity" styleClass="nav-item"/>
-                            <Button fx:id="exploreNav" text="Jelajahi" onAction="#openExplore"
-                                    maxWidth="Infinity" styleClass="nav-item"/>
-                            <Button fx:id="myOrdersNav" text="Pesanan Saya" onAction="#openMyOrders"
-                                    maxWidth="Infinity" styleClass="nav-item"/>
-                            <Button fx:id="messagesNav" text="Pesan" onAction="#openMessages"
-                                    maxWidth="Infinity" styleClass="nav-item"/>
-                            <Button fx:id="notificationsNav" text="Notifikasi" onAction="#openNotifications"
-                                    maxWidth="Infinity" styleClass="nav-item"/>
-                            <Button fx:id="profileNav" text="Profil" onAction="#openProfile"
-                                    maxWidth="Infinity" styleClass="nav-item"/>
-                        </VBox>
-                        <Region VBox.vgrow="ALWAYS"/>
-                        <Separator styleClass="sidebar-divider"/>
-                        <Button fx:id="logoutButton" text="Keluar" onAction="#logout"
-                                maxWidth="Infinity" styleClass="nav-item"/>
-                    </VBox>
-                </left>
+                        <Region HBox.hgrow="ALWAYS"/>
+                        <HBox fx:id="workspaceNav" spacing="4" alignment="CENTER_RIGHT" styleClass="account-navigation">
+                            <Button fx:id="homeNav" text="Beranda" onAction="#openHome" styleClass="nav-item"/>
+                            <Button fx:id="exploreNav" text="Jelajahi" onAction="#openExplore" styleClass="nav-item"/>
+                            <Button fx:id="myOrdersNav" text="Pesanan Saya" onAction="#openMyOrders" styleClass="nav-item"/>
+                            <Button fx:id="messagesNav" text="Pesan" onAction="#openMessages" styleClass="nav-item"/>
+                            <Button fx:id="notificationsNav" text="Notifikasi" onAction="#openNotifications" styleClass="nav-item"/>
+                            <Button fx:id="profileNav" text="Profil" onAction="#openProfile" styleClass="nav-item"/>
+                            <Button fx:id="logoutButton" text="Keluar" onAction="#logout" styleClass="nav-item logout-nav"/>
+                        </HBox>
+                    </HBox>
+                </top>
                 <center>
                     <BorderPane styleClass="main-frame">
                         <top>
@@ -152,17 +146,58 @@
                                     <VBox fx:id="accountContent" spacing="14" styleClass="page-content">
                                         <VBox fx:id="accountMessageSlot" maxWidth="600"/>
                                         <VBox fx:id="homePane" maxWidth="Infinity" spacing="14"/>
-                                        <VBox fx:id="profilePane" maxWidth="600" spacing="16"
-                                              managed="false" visible="false" styleClass="auth-card">
-                                            <Label text="Informasi akun" styleClass="section-title"/>
+                                        <VBox fx:id="profilePane" maxWidth="960" spacing="22"
+                                              managed="false" visible="false" styleClass="profile-page">
+                                            <VBox spacing="5">
+                                                <Label text="Profil kampus" styleClass="section-title"/>
+                                                <Label text="Informasi ini hanya tersimpan di akunmu dan tidak ditampilkan pada titipan."
+                                                       wrapText="true" styleClass="body-secondary"/>
+                                            </VBox>
                                             <VBox spacing="5">
                                                 <Label text="Username" styleClass="auth-label"/>
                                                 <Label fx:id="profileUsername" wrapText="true" styleClass="auth-readonly"/>
                                             </VBox>
+                                            <GridPane hgap="24" vgap="18" styleClass="profile-grid">
+                                                <columnConstraints>
+                                                    <ColumnConstraints percentWidth="50" minWidth="220"/>
+                                                    <ColumnConstraints percentWidth="50" minWidth="220"/>
+                                                </columnConstraints>
+                                                <VBox spacing="6" GridPane.columnIndex="0" GridPane.rowIndex="0">
+                                                    <Label text="Nama tampilan" styleClass="auth-label"/>
+                                                    <TextField fx:id="profileDisplayName" accessibleText="Nama tampilan"
+                                                               styleClass="auth-input"/>
+                                                </VBox>
+                                                <VBox spacing="6" GridPane.columnIndex="1" GridPane.rowIndex="0">
+                                                    <Label text="Universitas" styleClass="auth-label"/>
+                                                    <TextField fx:id="profileUniversity" accessibleText="Universitas"
+                                                               promptText="Opsional" styleClass="auth-input"/>
+                                                </VBox>
+                                                <VBox spacing="6" GridPane.columnIndex="0" GridPane.rowIndex="1">
+                                                    <Label text="Fakultas" styleClass="auth-label"/>
+                                                    <TextField fx:id="profileFaculty" accessibleText="Fakultas"
+                                                               promptText="Opsional" styleClass="auth-input"/>
+                                                </VBox>
+                                                <VBox spacing="6" GridPane.columnIndex="1" GridPane.rowIndex="1">
+                                                    <Label text="Departemen" styleClass="auth-label"/>
+                                                    <TextField fx:id="profileDepartment" accessibleText="Departemen"
+                                                               promptText="Opsional" styleClass="auth-input"/>
+                                                </VBox>
+                                                <VBox spacing="6" GridPane.columnIndex="0" GridPane.rowIndex="2">
+                                                    <Label text="Program studi" styleClass="auth-label"/>
+                                                    <TextField fx:id="profileStudyProgram" accessibleText="Program studi"
+                                                               promptText="Opsional" styleClass="auth-input"/>
+                                                </VBox>
+                                                <VBox spacing="6" GridPane.columnIndex="1" GridPane.rowIndex="2">
+                                                    <Label text="Tahun masuk" styleClass="auth-label"/>
+                                                    <TextField fx:id="profileEntryYear" accessibleText="Tahun masuk"
+                                                               promptText="Contoh: 2024" styleClass="auth-input"/>
+                                                </VBox>
+                                            </GridPane>
                                             <VBox spacing="6">
-                                                <Label text="Nama tampilan" styleClass="auth-label"/>
-                                                <TextField fx:id="profileDisplayName" accessibleText="Nama tampilan"
-                                                           styleClass="auth-input"/>
+                                                <Label text="Bio singkat" styleClass="auth-label"/>
+                                                <TextArea fx:id="profileBio" accessibleText="Bio singkat"
+                                                          promptText="Ceritakan sedikit tentang dirimu (opsional)"
+                                                          prefRowCount="3" wrapText="true" styleClass="auth-input profile-bio"/>
                                             </VBox>
                                             <HBox spacing="12" alignment="CENTER_LEFT" styleClass="profile-actions">
                                                 <Button fx:id="saveProfileButton" text="Simpan perubahan"

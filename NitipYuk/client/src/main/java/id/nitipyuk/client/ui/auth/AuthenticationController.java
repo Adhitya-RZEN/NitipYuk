@@ -12,6 +12,7 @@ import id.nitipyuk.client.ui.IconGlyph;
 import id.nitipyuk.client.ui.brand.BrandSvgView;
 import id.nitipyuk.client.ui.marketplace.MarketplaceController;
 import id.nitipyuk.client.ui.marketplace.MarketplaceController.Presentation;
+import id.nitipyuk.shared.auth.ProfileUpdate;
 import id.nitipyuk.shared.auth.UserProfile;
 import id.nitipyuk.shared.protocol.ProtocolErrorCode;
 import java.io.IOException;
@@ -39,6 +40,7 @@ import javafx.scene.control.PasswordField;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
@@ -65,10 +67,13 @@ public final class AuthenticationController implements AutoCloseable {
     @FXML private VBox guestCard, connectPane, loginPane, registerPane, guestMessageSlot;
     @FXML private VBox discoveryCandidates;
     @FXML private BorderPane accountShell;
-    @FXML private VBox sidebar, accountContent, homePane, profilePane, accountMessageSlot;
+    @FXML private HBox workspaceNav;
+    @FXML private VBox accountContent, homePane, profilePane, accountMessageSlot;
     @FXML private TextField serverAddress, serverPort, loginUsername, registerDisplayName, registerUsername;
     @FXML private PasswordField loginPassword, registerPassword;
-    @FXML private TextField profileDisplayName;
+    @FXML private TextField profileDisplayName, profileUniversity, profileFaculty, profileDepartment,
+            profileStudyProgram, profileEntryYear;
+    @FXML private TextArea profileBio;
     @FXML private Button connectButton, loginButton, registerButton, changeServerButton;
     @FXML private Button homeNav, exploreNav, myOrdersNav, messagesNav, notificationsNav, profileNav, logoutButton, saveProfileButton, refreshProfileButton;
     @FXML private Label accountPageTitle, profileUsername, flowMessage, connectionStatus, activityText;
@@ -120,12 +125,12 @@ public final class AuthenticationController implements AutoCloseable {
         navigationIcon(homeNav, "Beranda", "home");
         navigationIcon(exploreNav, "Jelajahi", "search");
         navigationIcon(myOrdersNav, "Pesanan Saya", "orders");
-        navigationIcon(messagesNav, "Pesan", "orders");
-        navigationIcon(notificationsNav, "Notifikasi", "pin");
-        navigationIcon(profileNav, "Profil", "settings");
+        navigationIcon(messagesNav, "Pesan", "chat");
+        navigationIcon(notificationsNav, "Notifikasi", "bell");
+        navigationIcon(profileNav, "Profil", "user");
         navigationIcon(logoutButton, "Keluar", "arrow-right");
         accountShell.widthProperty().addListener((source, old, width) ->
-                setCompact(width.doubleValue() < 1120, wordmark, icon));
+                setCompact(width.doubleValue() < 1030, wordmark, icon));
 
         connectPane.disableProperty().bind(loadingIndicator.visibleProperty());
         loginPane.disableProperty().bind(loadingIndicator.visibleProperty());
@@ -139,12 +144,17 @@ public final class AuthenticationController implements AutoCloseable {
         profileNav.disableProperty().bind(loadingIndicator.visibleProperty());
 
         for (TextField field : List.of(serverAddress, serverPort, loginUsername, loginPassword, registerDisplayName,
-                registerUsername, registerPassword, profileDisplayName)) {
+                registerUsername, registerPassword, profileDisplayName, profileUniversity, profileFaculty,
+                profileDepartment, profileStudyProgram, profileEntryYear)) {
             field.textProperty().addListener((source, old, newValue) -> {
                 field.pseudoClassStateChanged(INVALID, false);
                 field.setAccessibleHelp(null);
             });
         }
+        profileBio.textProperty().addListener((source, old, newValue) -> {
+            profileBio.pseudoClassStateChanged(INVALID, false);
+            profileBio.setAccessibleHelp(null);
+        });
         bindDefault(connectButton, connectPane);
         bindDefault(loginButton, loginPane);
         bindDefault(registerButton, registerPane);
@@ -419,9 +429,42 @@ public final class AuthenticationController implements AutoCloseable {
     private void saveProfile() {
         if (profile != null && pending == null && page == Page.PROFILE) {
             String displayName = validate(profileDisplayName, AuthInput::displayName);
-            if (displayName != null) {
-                profileRequest(Work.PROFILE_SAVE, connection.updateProfile(displayName));
+            if (displayName == null) return;
+            OptionalProfileField university = optionalProfileField(profileUniversity, 120, "Universitas");
+            if (!university.valid()) return;
+            OptionalProfileField faculty = optionalProfileField(profileFaculty, 120, "Fakultas");
+            if (!faculty.valid()) return;
+            OptionalProfileField department = optionalProfileField(profileDepartment, 120, "Departemen");
+            if (!department.valid()) return;
+            OptionalProfileField studyProgram = optionalProfileField(profileStudyProgram, 120, "Program studi");
+            if (!studyProgram.valid()) return;
+            Integer entryYear;
+            try {
+                entryYear = AuthInput.entryYear(profileEntryYear.getText());
+            } catch (IllegalArgumentException error) {
+                invalid(profileEntryYear, error.getMessage());
+                return;
             }
+            String bio;
+            try {
+                bio = AuthInput.optionalProfileText(profileBio.getText(), 280, "Bio singkat", true);
+            } catch (IllegalArgumentException error) {
+                invalid(profileBio, error.getMessage());
+                return;
+            }
+            ProfileUpdate update = new ProfileUpdate(displayName, university.value(), faculty.value(),
+                    department.value(), studyProgram.value(),
+                    entryYear, bio);
+            profileRequest(Work.PROFILE_SAVE, connection.updateProfile(update));
+        }
+    }
+
+    private OptionalProfileField optionalProfileField(TextField field, int maxLength, String label) {
+        try {
+            return new OptionalProfileField(AuthInput.optionalProfileText(field.getText(), maxLength, label, false), true);
+        } catch (IllegalArgumentException error) {
+            invalid(field, error.getMessage());
+            return new OptionalProfileField(null, false);
         }
     }
 
@@ -552,6 +595,8 @@ public final class AuthenticationController implements AutoCloseable {
         select(homeNav, next == Page.HOME && section == MarketplaceController.Section.DASHBOARD);
         select(exploreNav, next == Page.HOME && section == MarketplaceController.Section.EXPLORE);
         select(myOrdersNav, next == Page.HOME && section == MarketplaceController.Section.MY_ORDERS);
+        select(messagesNav, next == Page.HOME && section == MarketplaceController.Section.MESSAGES);
+        select(notificationsNav, next == Page.HOME && section == MarketplaceController.Section.NOTIFICATIONS);
         select(profileNav, next == Page.PROFILE);
         renderStatus();
         screenChanged.run();
@@ -572,6 +617,12 @@ public final class AuthenticationController implements AutoCloseable {
         profile = canonical;
         profileUsername.setText(canonical.username());
         profileDisplayName.setText(canonical.displayName());
+        profileUniversity.setText(Objects.requireNonNullElse(canonical.university(), ""));
+        profileFaculty.setText(Objects.requireNonNullElse(canonical.faculty(), ""));
+        profileDepartment.setText(Objects.requireNonNullElse(canonical.department(), ""));
+        profileStudyProgram.setText(Objects.requireNonNullElse(canonical.studyProgram(), ""));
+        profileEntryYear.setText(canonical.entryYear() == null ? "" : canonical.entryYear().toString());
+        profileBio.setText(Objects.requireNonNullElse(canonical.bio(), ""));
         if (marketplace != null) {
             marketplace.setProfile(canonical);
         }
@@ -584,6 +635,12 @@ public final class AuthenticationController implements AutoCloseable {
         }
         profileUsername.setText("");
         profileDisplayName.clear();
+        profileUniversity.clear();
+        profileFaculty.clear();
+        profileDepartment.clear();
+        profileStudyProgram.clear();
+        profileEntryYear.clear();
+        profileBio.clear();
     }
 
     private void clearMessage() {
@@ -625,6 +682,13 @@ public final class AuthenticationController implements AutoCloseable {
         focus(field);
     }
 
+    private void invalid(TextArea field, String detail) {
+        field.pseudoClassStateChanged(INVALID, true);
+        field.setAccessibleHelp(detail);
+        message("Bio singkat: " + detail, true);
+        focus(field);
+    }
+
     private void focus(Node node) {
         long submitted = epoch.current();
         Platform.runLater(() -> {
@@ -653,20 +717,14 @@ public final class AuthenticationController implements AutoCloseable {
     }
 
     private void setCompact(boolean compact, BrandSvgView wordmark, BrandSvgView icon) {
-        double width = compact ? 72 : 240;
-        sidebar.setMinWidth(width);
-        sidebar.setPrefWidth(width);
-        sidebar.setMaxWidth(width);
-        sidebar.getStyleClass().remove("compact");
-        if (compact) {
-            sidebar.getStyleClass().add("compact");
-        }
+        workspaceNav.getStyleClass().remove("compact");
+        if (compact) workspaceNav.getStyleClass().add("compact");
         manage(wordmark, !compact);
         manage(icon, compact);
         for (Button nav : List.of(homeNav, exploreNav, myOrdersNav, messagesNav, notificationsNav, profileNav, logoutButton)) {
             nav.setText(compact ? "" : nav.getAccessibleText());
             nav.setContentDisplay(compact ? ContentDisplay.GRAPHIC_ONLY : ContentDisplay.LEFT);
-            nav.setAlignment(compact ? Pos.CENTER : Pos.CENTER_LEFT);
+            nav.setAlignment(Pos.CENTER);
         }
         accountContent.getStyleClass().remove("compact-page");
         if (compact) {
@@ -741,6 +799,8 @@ public final class AuthenticationController implements AutoCloseable {
         label.setMaxWidth(Double.MAX_VALUE);
         return label;
     }
+
+    private record OptionalProfileField(String value, boolean valid) { }
 
     private enum Page { CONNECT, LOGIN, REGISTER, HOME, PROFILE }
 

@@ -128,7 +128,23 @@ final class SchemaMigrator {
                     ) STRICT
                     """,
                     "CREATE UNIQUE INDEX budget_requests_one_pending_order_idx ON budget_requests(order_id) WHERE state = 'PENDING'",
-                    "CREATE INDEX budget_requests_order_created_idx ON budget_requests(order_id, created_at_ms, id)")));
+                    "CREATE INDEX budget_requests_order_created_idx ON budget_requests(order_id, created_at_ms, id)")),
+            new Migration(4, List.of(
+                    "ALTER TABLE users ADD COLUMN university TEXT CHECK(university IS NULL OR length(trim(university)) BETWEEN 1 AND 120)",
+                    "ALTER TABLE users ADD COLUMN faculty TEXT CHECK(faculty IS NULL OR length(trim(faculty)) BETWEEN 1 AND 120)",
+                    "ALTER TABLE users ADD COLUMN department TEXT CHECK(department IS NULL OR length(trim(department)) BETWEEN 1 AND 120)",
+                    "ALTER TABLE users ADD COLUMN study_program TEXT CHECK(study_program IS NULL OR length(trim(study_program)) BETWEEN 1 AND 120)",
+                    "ALTER TABLE users ADD COLUMN entry_year INTEGER CHECK(entry_year IS NULL OR entry_year BETWEEN 1900 AND 2150)",
+                    "ALTER TABLE users ADD COLUMN bio TEXT CHECK(bio IS NULL OR length(trim(bio)) BETWEEN 1 AND 280)")),
+            new Migration(5, List.of(
+                    """
+                    CREATE TABLE notification_reads (
+                        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        notification_id TEXT NOT NULL CHECK(length(notification_id) BETWEEN 1 AND 45),
+                        read_at_ms INTEGER NOT NULL CHECK(read_at_ms >= 0),
+                        PRIMARY KEY(user_id, notification_id)
+                    ) STRICT
+                    """)));
 
     private SchemaMigrator() {
     }
