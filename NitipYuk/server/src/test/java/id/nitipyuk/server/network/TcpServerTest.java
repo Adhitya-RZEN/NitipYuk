@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -142,11 +143,14 @@ class TcpServerTest {
                     active.add(TcpClientForTest.connect(server.localPort()));
                 }
                 await(() -> server.activeSessionCount() == clients, Duration.ofSeconds(2));
-                List<java.util.concurrent.CompletableFuture<ProtocolEnvelope>> replies = active.stream()
-                        .map(client -> client.requestAsync("BARRIER", new JsonObject()))
-                        .toList();
-                for (var reply : replies) {
-                    assertTrue(reply.get(3, TimeUnit.SECONDS).success());
+                // Every blocking caller must run so all twelve requests can reach the server barrier.
+                try (var callers = Executors.newFixedThreadPool(clients)) {
+                    List<java.util.concurrent.CompletableFuture<ProtocolEnvelope>> replies = active.stream()
+                            .map(client -> client.requestAsync("BARRIER", new JsonObject(), callers))
+                            .toList();
+                    for (var reply : replies) {
+                        assertTrue(reply.get(3, TimeUnit.SECONDS).success());
+                    }
                 }
             } finally {
                 active.forEach(TcpClientForTest::close);
@@ -452,14 +456,15 @@ class TcpServerTest {
             }
         }
 
-        private java.util.concurrent.CompletableFuture<ProtocolEnvelope> requestAsync(String action, JsonObject payload) {
+        private java.util.concurrent.CompletableFuture<ProtocolEnvelope> requestAsync(
+                String action, JsonObject payload, Executor executor) {
             return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
                 try {
                     return request(action, payload);
                 } catch (IOException exception) {
                     throw new java.util.concurrent.CompletionException(exception);
                 }
-            });
+            }, executor);
         }
 
         private void write(ProtocolEnvelope envelope) throws IOException {
